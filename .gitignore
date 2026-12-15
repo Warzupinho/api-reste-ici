@@ -1,0 +1,6 @@
+# Rapports de rejeu : a conserver a part si besoin, pas dans le depot
+rapports/
+# Secrets et fichiers locaux
+*.env
+.env*
+node_modules/
