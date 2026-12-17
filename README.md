@@ -32,6 +32,14 @@ dossiers/                          Un fichier par dossier, pour la relecture et 
   dossier-6-vulnerabilites.postman_collection.json
 environnements/
   radar-anssi.gouv.fr.postman_environment.json   Environnement d'exemple (aucun secret)
+fiche/
+  fiche-exposition-anssi.gouv.fr.pdf             Fiche d'exposition (6 pages)
+docs/
+  fiabilite-sources.md             Tableau de fiabilité des sources (six critères), même contenu que la fiche
+openapi/
+  radar.openapi.yaml               Contrat OpenAPI 3 de l'API Radar (module choisi)
+  securite.md                      Lecture OWASP API Security Top 10 du contrat
+  radar-openapi.postman_collection.json   Collection générée par l'import de la spécification dans Postman
 rejeu/
   rejeu-newman.sh                  Rejeu en ligne de commande avec Newman
   extraire-livrables.py            Extrait les listes de sous-domaines et de CVE (avec dates) du journal
@@ -70,8 +78,6 @@ La collection est organisée en dossiers numérotés, à rejouer de haut en bas 
 | 4 – crt.sh | Certificats (valides, émetteurs, dates), noms de machines, résolution DNS d'un échantillon de sous-domaines (20 au plus, arrêt à 8 résolus) | crt.sh, Cloudflare DoH | Fait |
 | 5 – InternetDB | Ports, logiciels et CVE connus de l'IP (le 404 est un résultat) | InternetDB | Fait |
 | 6 – Vulnérabilités | 10 CVE au plus (InternetDB, sinon lot A de l'enseignant), CVSS, EPSS groupé, CISA KEV, règle de priorité P1/P2/P3 | NVD, FIRST EPSS, CISA | Fait |
-
-Ce README sera mis à jour à chaque dossier ajouté.
 
 Les dossiers 2 et 3 ne lisent jamais les contacts personnels des registres : seuls sont conservés le nom du bureau d'enregistrement (une société), les dates, les statuts, les serveurs de noms, l'état DNSSEC, l'AS et la validité RPKI. Le contact d'abus du réseau est simplement noté « publié : oui ou non ».
 
@@ -113,14 +119,20 @@ Les sections 1 (synthèse) et 6 (limites et recommandations) de la fiche sont r�
 
 ## Module choisi : contrat d'API OpenAPI 3
 
-Le module retenu est la **spécification OpenAPI 3** de l'API Radar (contrat uniquement, sans implémentation). Elle sera ajoutée au dépôt sous `openapi/` : endpoints et schémas d'un côté, schémas de sécurité de l'autre.
+Le module retenu est la **spécification OpenAPI 3** d'une API « Radar » qui exposerait la fiche d'exposition. C'est un **contrat seulement : rien n'est implémenté**.
+
+- `openapi/radar.openapi.yaml` : 13 opérations (lancer, suivre et supprimer une analyse ; lire la fiche en JSON ou en PDF, ou par section : cartographie, certificats, expositions, vulnérabilités, fiabilité ; règle de priorité ; santé). Paramètres, schémas, exemples tirés de la fiche d'`anssi.gouv.fr`, authentification OAuth 2.0 (*client credentials*) avec trois portées, codes d'erreur au format `application/problem+json`.
+- `openapi/securite.md` : lecture du contrat selon l'OWASP API Security Top 10 (2023).
+- `openapi/radar-openapi.postman_collection.json` : la collection obtenue en important la spécification dans Postman (13 requêtes, classées par étiquette).
+
+Pour la regénérer : Postman → **Import** → `openapi/radar.openapi.yaml` → générer une collection. La spécification a été validée avec `openapi-spec-validator`, et ses exemples contrôlés contre ses schémas.
 
 ## Livrables
 
 - `radar.postman_collection.json` (v2.1) et l'environnement d'exemple sans secret ;
 - listes des sous-domaines et des CVE, avec leurs dates de collecte ;
-- fiche d'exposition en PDF (4 à 6 pages) : synthèse, cartographie, certificats et sous-domaines, services et vulnérabilités, tableau de fiabilité sur les six critères du cours (éditeur, fraîcheur, méthode, couverture, cohérence, conditions d'usage), limites et recommandations ;
-- spécification OpenAPI 3 ;
+- fiche d'exposition en PDF (4 à 6 pages, `fiche/`) : synthèse, cartographie, certificats et sous-domaines, services et vulnérabilités, tableau de fiabilité sur les six critères du cours (éditeur, fraîcheur, méthode, couverture, cohérence, conditions d'usage), limites et recommandations ;
+- spécification OpenAPI 3 (`openapi/`) ;
 - ce README.
 
 ## Rejeu avec Newman (secours)
