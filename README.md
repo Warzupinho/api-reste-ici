@@ -25,6 +25,8 @@ radar.postman_collection.json      Collection complète à importer (dossiers as
 dossiers/                          Un fichier par dossier, pour la relecture et le suivi Git
   dossier-0-configuration.postman_collection.json
   dossier-1-dns.postman_collection.json
+  dossier-2-rdap.postman_collection.json
+  dossier-3-ripestat.postman_collection.json
 environnements/
   radar-anssi.gouv.fr.postman_environment.json   Environnement d'exemple (aucun secret)
 rejeu/
@@ -57,13 +59,15 @@ La collection est organisée en dossiers numérotés, à rejouer de haut en bas 
 |---|---|---|---|
 | 0 – Configuration | Contrôle des variables, remise à zéro de l'état | Cloudflare DoH (SOA) | Fait |
 | 1 – DNS | A, AAAA, MX, NS, TXT, SPF, DMARC, comparaison Cloudflare / Google | Cloudflare DoH, Google DNS | Fait |
-| 2 – RDAP | Registrar, dates, statuts, serveurs de noms, signature DNSSEC | rdap.org | À venir |
-| 3 – RIPEstat | Préfixe, AS, contact d'abus (non republié), validation RPKI | RIPEstat | À venir |
+| 2 – RDAP | Bureau d'enregistrement, dates, statuts, DNSSEC, cohérence avec les NS du DNS, alertes d'expiration | rdap.org | Fait |
+| 3 – RIPEstat | Préfixe, AS, nature de l'hébergeur, contact d'abus (non republié), validation RPKI | RIPEstat | Fait |
 | 4 – crt.sh | Certificats, sous-domaines (≥ 5 résolus en DoH) | crt.sh | À venir |
 | 5 – InternetDB | Ports et vulnérabilités connus d'une IP (le 404 est un résultat) | InternetDB | À venir |
 | 6 – Vulnérabilités | CVE (10 maximum), EPSS, CISA KEV, règle de priorité P1/P2/P3 | NVD, FIRST EPSS, CISA | À venir |
 
 Ce README sera mis à jour à chaque dossier ajouté.
+
+Les dossiers 2 et 3 ne lisent jamais les contacts personnels des registres : seuls sont conservés le nom du bureau d'enregistrement (une société), les dates, les statuts, les serveurs de noms, l'état DNSSEC, l'AS et la validité RPKI. Le contact d'abus du réseau est simplement noté « publié : oui ou non ».
 
 ## Variables
 
@@ -75,9 +79,10 @@ Ce README sera mis à jour à chaque dossier ajouté.
 | `delais_ms` | Délai minimal entre deux appels, par hôte (défaut 500 ms, crt.sh 5 500 ms, NVD 6 500 ms) | Collection |
 | `ip` | IP principale du domaine | Posée par la requête 1.1 |
 | `sous_domaine` | Sous-domaine en cours de résolution | Posée par le dossier 4 |
+| `cidr`, `asn`, `as_holder`, `as_type` | Préfixe annoncé, AS annonceur, son détenteur et sa nature probable | Posées par le dossier 3 |
 | `journal` | Journal de collecte (requête, source, code HTTP, date) | Script de la collection |
 
-Les autres variables (enregistrements MX/NS/TXT, SPF, DMARC, etc.) sont posées automatiquement par les requêtes et **effacées par la requête 0.1** au début de chaque rejeu. Aucune valeur n'est recopiée à la main.
+Les autres variables (MX/NS/TXT, SPF, DMARC, données RDAP, RIPEstat, etc.) sont posées automatiquement par les requêtes et **effacées par la requête 0.1** au début de chaque rejeu. Aucune valeur n'est recopiée à la main.
 
 ## Conception de la collection
 

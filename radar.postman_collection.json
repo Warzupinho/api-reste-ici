@@ -24,7 +24,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const vars = [\"ip\", \"ips_a\", \"ipv6\", \"mx_hosts\", \"ns_hosts\", \"txt_count\", \"spf\", \"dmarc_politique\", \"ip_google\", \"ecart_resolveurs\", \"sous_domaine\", \"journal\"];",
+                  "const vars = [\"ip\", \"ips_a\", \"ipv6\", \"mx_hosts\", \"ns_hosts\", \"txt_count\", \"spf\", \"dmarc_politique\", \"ip_google\", \"ecart_resolveurs\", \"sous_domaine\", \"journal\", \"rdap_registrar\", \"rdap_creation\", \"rdap_expiration\", \"rdap_jours_expiration\", \"rdap_dnssec\", \"rdap_ns\", \"rdap_alertes\", \"cidr\", \"asn\", \"as_holder\", \"as_nombre\", \"as_type\", \"abuse_present\", \"rpki_statut\"];",
                   "vars.forEach(function (v) { pm.collectionVariables.unset(v); });",
                   "console.log('[remise à zéro] ' + vars.join(', '));"
                 ]
@@ -593,6 +593,375 @@
             },
             "description": {
               "content": "**Ce que cherche la requête** : la même question que 1.1, posée à un autre résolveur public (Google, `dns.google/resolve`), pour **détecter et expliquer toute différence**. Les adresses sont rangées dans `ip_google`, l'écart éventuel dans `ecart_resolveurs`.\n\n**Ce qu'il faut lire** : `Answer` (adresses, `TTL`), `AD` (validation DNSSEC), `Comment` (serveur qui a répondu). Le script compare les ensembles d'adresses de 1.1 et 1.8.\n\n**Pourquoi deux résolveurs peuvent différer** : répartition géographique (le serveur autoritaire répond selon la position du résolveur, souvent avec l'indication du sous-réseau du client), rotation des adresses (ordre ou sous-ensemble différent à chaque requête), caches à des moments différents (TTL restant différent, ancienne adresse encore en cache après un changement), validation DNSSEC différente (`AD`), filtrage ou blocage propre à un résolveur. **Une différence n'est pas une erreur : c'est un constat à expliquer dans la fiche.**",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2 – RDAP",
+      "description": {
+        "content": "**Dossier 2 – RDAP (données d'enregistrement du domaine).** RDAP est le successeur normalisé de WHOIS : une API REST qui répond en JSON. La requête passe par `rdap.org`, un service d'aiguillage qui **redirige** vers le serveur RDAP du registre concerné (ici le registre du TLD). Postman et Newman suivent la redirection.\n\n**Donnée personnelle** : la réponse contient aussi les contacts du titulaire, administratif et technique. Les scripts de ce dossier **ne les lisent pas** et ne les enregistrent nulle part. Seuls sont conservés le nom du bureau d'enregistrement (une société), les dates, les statuts, les serveurs de noms et l'état DNSSEC.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "2.1 – Enregistrement du domaine (RDAP)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const domaine = String(pm.variables.get('domaine') || '').toLowerCase();",
+                  "pm.test('HTTP 200 (404 : TLD sans RDAP ou nom non enregistrable tel quel)', function () { pm.response.to.have.status(200); });",
+                  "pm.test('objet RDAP de type domaine', function () { pm.expect(j.objectClassName).to.eql('domain'); });",
+                  "pm.test('le nom RDAP correspond au domaine étudié', function () { pm.expect(String(j.ldhName || '').toLowerCase()).to.eql(domaine); });",
+                  "",
+                  "// Dates : on lit uniquement les événements, jamais les contacts.",
+                  "const ev = {};",
+                  "(j.events || []).forEach(function (e) { ev[String(e.eventAction).toLowerCase()] = e.eventDate; });",
+                  "const creation = ev['registration'] || '';",
+                  "const expiration = ev['expiration'] || '';",
+                  "const modif = ev['last changed'] || '';",
+                  "let jours = null;",
+                  "if (expiration) { jours = Math.floor((Date.parse(expiration) - Date.now()) / 86400000); }",
+                  "",
+                  "// Bureau d'enregistrement : seule l'entité « registrar » est lue, et seulement son nom (une société).",
+                  "const rar = (j.entities || []).filter(function (e) { return (e.roles || []).indexOf('registrar') >= 0; })[0];",
+                  "let nomRar = '';",
+                  "if (rar && rar.vcardArray && rar.vcardArray[1]) {",
+                  "  const fn = rar.vcardArray[1].filter(function (p) { return p[0] === 'fn'; })[0];",
+                  "  if (fn) { nomRar = String(fn[3]).slice(0, 80); }",
+                  "}",
+                  "const statuts = (j.status || []).join(', ');",
+                  "const sig = j.secureDNS ? j.secureDNS.delegationSigned : undefined;",
+                  "const dnssec = sig === true ? 'signée' : (sig === false ? 'non signée' : 'information absente');",
+                  "",
+                  "// Serveurs de noms : comparaison avec le DNS (requête 1.4).",
+                  "const nsRdap = (j.nameservers || []).map(function (n) { return String(n.ldhName || '').toLowerCase().replace(/\\.$/, ''); }).sort();",
+                  "const nsDns = String(pm.collectionVariables.get('ns_hosts') || '').split(',').filter(Boolean).map(function (n) { return n.replace(/\\.$/, ''); }).sort();",
+                  "let coherence = 'comparaison impossible (rejouer 1.4 avant)';",
+                  "if (nsDns.length && nsRdap.length) {",
+                  "  const seulRdap = nsRdap.filter(function (n) { return nsDns.indexOf(n) < 0; });",
+                  "  const seulDns = nsDns.filter(function (n) { return nsRdap.indexOf(n) < 0; });",
+                  "  coherence = (!seulRdap.length && !seulDns.length) ? 'identiques' : ('différents : RDAP seul = [' + seulRdap.join(' ') + '] ; DNS seul = [' + seulDns.join(' ') + ']');",
+                  "}",
+                  "",
+                  "const alertes = [];",
+                  "if (jours !== null && jours < 0) { alertes.push('domaine expiré depuis ' + (-jours) + ' jours'); }",
+                  "else if (jours !== null && jours < 60) { alertes.push('expiration dans ' + jours + ' jours (moins de 60)'); }",
+                  "if (sig !== true) { alertes.push('délégation DNSSEC ' + dnssec); }",
+                  "",
+                  "pm.collectionVariables.set('rdap_registrar', nomRar || 'non publié');",
+                  "pm.collectionVariables.set('rdap_creation', creation || 'non publiée');",
+                  "pm.collectionVariables.set('rdap_expiration', expiration || 'non publiée');",
+                  "pm.collectionVariables.set('rdap_jours_expiration', jours === null ? '' : String(jours));",
+                  "pm.collectionVariables.set('rdap_dnssec', dnssec);",
+                  "pm.collectionVariables.set('rdap_ns', nsRdap.join(','));",
+                  "pm.collectionVariables.set('rdap_alertes', alertes.length ? alertes.join(' ; ') : 'aucune');",
+                  "console.log('[2.1] bureau d\\'enregistrement : ' + (nomRar || 'non publié') + ' | création : ' + (creation || 'non publiée') + ' | modification : ' + (modif || 'non publiée') + ' | expiration : ' + (expiration || 'non publiée') + (jours === null ? '' : ' (dans ' + jours + ' jours)'));",
+                  "console.log('[2.1] statuts : ' + (statuts || 'aucun') + ' | DNSSEC : ' + dnssec + ' | NS RDAP : ' + nsRdap.length + ' | NS RDAP et DNS : ' + coherence);",
+                  "console.log('[2.1] ALERTES : ' + pm.collectionVariables.get('rdap_alertes'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/rdap+json"
+              }
+            ],
+            "url": {
+              "raw": "https://rdap.org/domain/{{domaine}}",
+              "protocol": "https",
+              "host": [
+                "rdap",
+                "org"
+              ],
+              "path": [
+                "domain",
+                "{{domaine}}"
+              ],
+              "query": []
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : qui a enregistré le domaine et dans quel état il est : bureau d'enregistrement, dates de création, de dernière modification et d'expiration, statuts, serveurs de noms délégués, et signature DNSSEC de la délégation.\n\n**Ce qu'il faut lire**\n- `events` : `registration` (création), `expiration`, `last changed`. Le script calcule le nombre de jours avant l'expiration.\n- `status` : par exemple `client transfer prohibited` (verrou contre un transfert non voulu, bon signe) ; `pending delete` ou `redemption period` = le domaine est en train d'être perdu.\n- `secureDNS.delegationSigned` : `true` si le registre publie les enregistrements DS, donc si DNSSEC est actif pour ce domaine.\n- `nameservers` : à comparer avec les NS trouvés en 1.4 (le script le fait).\n- L'entité ayant le rôle `registrar` : le bureau d'enregistrement (une société).\n\n**Alertes posées par le script** (variable `rdap_alertes`, ligne `[2.1]` de la console) : expiration dans moins de 60 jours ou dépassée ; délégation non signée (ou information DNSSEC absente). Une alerte est un **constat à interpréter**, pas un échec de la requête.\n\n**Cas à noter**\n- **404** : le TLD ne propose pas de RDAP, ou le nom n'est pas enregistré tel quel (un sous-domaine n'a pas de fiche RDAP : utiliser le domaine enregistrable).\n- Certains registres ne publient pas toutes les dates : « non publiée » est alors un résultat.\n- « DNSSEC : information absente » : certains registres n'ajoutent le bloc `secureDNS` que lorsque la délégation est signée. L'absence est donc un indice de domaine non signé, à confirmer avec le drapeau `AD` de la requête 1.1 (résolution validée par le résolveur).\n- La délégation vue par le registre (RDAP) et celle vue en DNS (1.4) peuvent légitimement différer si les NS ont été modifiés récemment ; une différence durable est à signaler.\n- Ne pas recopier dans la fiche les contacts du titulaire.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3 – RIPEstat",
+      "description": {
+        "content": "**Dossier 3 – RIPEstat (propriétaire, hébergeur, CDN).** RIPEstat est l'API publique du RIPE NCC, le registre des adresses IP et des numéros d'AS pour l'Europe. À partir de l'IP trouvée en 1.1, on remonte : le préfixe annoncé, l'AS qui l'annonce (donc **qui exploite le réseau**), le contact d'abus et la validité RPKI de l'annonce.\n\nLe paramètre `sourceapp` (variable `{{sourceapp}}`) est obligatoire pour une utilisation correcte de l'API. Les trois dossiers précédents doivent avoir été rejoués : ce dossier a besoin de la variable `ip`.\n\n**Propriétaire, hébergeur, CDN** : trois rôles à ne pas confondre. Le **propriétaire du domaine** est le titulaire vu au dossier 2 (non reproduit). L'**hébergeur** ou l'opérateur réseau est le détenteur de l'AS qui annonce l'IP (3.1, 3.2). Un **CDN** ou un grand nuage est un hébergeur dont l'AS sert des milliers de domaines : l'IP ne dit alors presque rien sur l'organisation étudiée.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "3.1 – Préfixe et AS annonceur de l'IP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const d = j.data || {};",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('statut RIPEstat « ok »', function () { pm.expect(j.status).to.eql('ok'); });",
+                  "pm.test('variable ip renseignée (requête 1.1 rejouée avant)', function () { pm.expect(pm.collectionVariables.get('ip') || '').to.match(/^\\d+\\.\\d+\\.\\d+\\.\\d+$/); });",
+                  "const asns = d.asns || [];",
+                  "pm.test('préfixe annoncé par au moins un AS', function () { pm.expect(asns.length).to.be.above(0); });",
+                  "if (asns.length) {",
+                  "  pm.collectionVariables.set('cidr', String(d.resource || ''));",
+                  "  pm.collectionVariables.set('asn', String(asns[0].asn));",
+                  "  pm.collectionVariables.set('as_holder', String(asns[0].holder || ''));",
+                  "  pm.collectionVariables.set('as_nombre', String(asns.length));",
+                  "}",
+                  "const avert = (j.messages || []).map(function (m) { return m[1]; }).join(' | ');",
+                  "console.log('[3.1] ip ' + pm.collectionVariables.get('ip') + ' -> préfixe ' + (d.resource || '-') + ' | AS ' + (asns.length ? asns[0].asn : '-') + ' (' + (asns.length ? asns[0].holder : '-') + ') | AS annonceurs : ' + asns.length + ' | annoncé : ' + d.announced + (avert ? ' | message : ' + avert : ''));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://stat.ripe.net/data/prefix-overview/data.json?resource={{ip}}&sourceapp={{sourceapp}}",
+              "protocol": "https",
+              "host": [
+                "stat",
+                "ripe",
+                "net"
+              ],
+              "path": [
+                "data",
+                "prefix-overview",
+                "data.json"
+              ],
+              "query": [
+                {
+                  "key": "resource",
+                  "value": "{{ip}}"
+                },
+                {
+                  "key": "sourceapp",
+                  "value": "{{sourceapp}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : le plus petit préfixe réseau annoncé qui contient l'IP principale, et le ou les AS qui l'annoncent. Rangés dans les variables `cidr`, `asn` et `as_holder`.\n\n**Ce qu'il faut lire** : `data.resource` (le préfixe, par exemple `193.70.0.0/17`), `data.asns` (numéro et nom du détenteur), `data.block` (le registre qui a alloué la plage).\n\n**Cas à noter**\n- Un message `warning` « aligned to first-level less-specific » est **normal** : l'IP elle-même n'est pas annoncée seule, RIPEstat renvoie le préfixe plus large qui la contient.\n- Plusieurs AS pour un même préfixe (cas « MOAS ») : le script retient le premier et affiche leur nombre ; les autres sont à citer dans la fiche.\n- `announced` à `false` : l'IP n'est pas routée sur Internet à cet instant, constat à noter.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3.2 – AS : détenteur et nature probable",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const d = j.data || {};",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('statut RIPEstat « ok »', function () { pm.expect(j.status).to.eql('ok'); });",
+                  "pm.test('variable asn renseignée (requête 3.1 rejouée avant)', function () { pm.expect(pm.collectionVariables.get('asn') || '').to.match(/^\\d+$/); });",
+                  "const detenteur = String(d.holder || '');",
+                  "pm.test('détenteur de l\\'AS présent', function () { pm.expect(detenteur).to.not.eql(''); });",
+                  "const cdn = /cloudflare|akamai|fastly|amazon|aws|cloudfront|google|microsoft|azure|imperva|incapsula|stackpath|edgio|limelight|cdn77|bunny/i;",
+                  "const type = cdn.test(detenteur) ? 'CDN ou grand nuage probable' : 'hébergeur ou opérateur (à confirmer)';",
+                  "pm.collectionVariables.set('as_holder', detenteur);",
+                  "pm.collectionVariables.set('as_type', type);",
+                  "console.log('[3.2] AS' + pm.collectionVariables.get('asn') + ' : ' + detenteur + ' | annoncé : ' + d.announced + ' | nature (heuristique) : ' + type);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://stat.ripe.net/data/as-overview/data.json?resource=AS{{asn}}&sourceapp={{sourceapp}}",
+              "protocol": "https",
+              "host": [
+                "stat",
+                "ripe",
+                "net"
+              ],
+              "path": [
+                "data",
+                "as-overview",
+                "data.json"
+              ],
+              "query": [
+                {
+                  "key": "resource",
+                  "value": "AS{{asn}}"
+                },
+                {
+                  "key": "sourceapp",
+                  "value": "{{sourceapp}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : le détenteur de l'AS trouvé en 3.1 et la nature probable du réseau (hébergeur ou opérateur, ou CDN / grand nuage).\n\n**Ce qu'il faut lire** : `data.holder` (nom du détenteur) et `data.announced`. Le script pose `as_type` selon une **heuristique** : le nom du détenteur contient-il un CDN ou un grand nuage connu (Cloudflare, Akamai, Fastly, Amazon, Google, Microsoft...) ? C'est une aide à la lecture, pas une preuve : à confirmer par les autres éléments (CNAME en 1.1, certificats en 4).\n\n**Cas à noter**\n- Si le détenteur est un hébergeur grand public (OVH, Scaleway, Hetzner...), le domaine y est hébergé mais l'organisation étudiée n'est pas pour autant propriétaire du réseau : les services vus aux dossiers 5 et 6 relèvent de ce que **l'hébergeur** expose.\n- Si le détenteur est le domaine étudié lui-même, l'organisation exploite son propre réseau.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3.3 – Contact d'abus du réseau",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const d = j.data || {};",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('statut RIPEstat « ok »', function () { pm.expect(j.status).to.eql('ok'); });",
+                  "pm.test('liste des contacts d\\'abus présente', function () { pm.expect(Array.isArray(d.abuse_contacts)).to.eql(true); });",
+                  "const n = (d.abuse_contacts || []).length;",
+                  "pm.collectionVariables.set('abuse_present', n > 0 ? 'oui' : 'non');",
+                  "console.log('[3.3] contact d\\'abus publié : ' + (n > 0 ? 'oui (' + n + ', adresse non reproduite)' : 'non') + ' | registre faisant autorité : ' + (d.authoritative_rir || '-'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://stat.ripe.net/data/abuse-contact-finder/data.json?resource={{ip}}&sourceapp={{sourceapp}}",
+              "protocol": "https",
+              "host": [
+                "stat",
+                "ripe",
+                "net"
+              ],
+              "path": [
+                "data",
+                "abuse-contact-finder",
+                "data.json"
+              ],
+              "query": [
+                {
+                  "key": "resource",
+                  "value": "{{ip}}"
+                },
+                {
+                  "key": "sourceapp",
+                  "value": "{{sourceapp}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : savoir si le réseau qui porte l'IP publie un contact d'abus (la boîte à qui signaler un incident).\n\n**Donnée personnelle** : l'adresse du contact d'abus est une coordonnée qui peut être nominative. **Le script ne l'affiche pas et ne la range dans aucune variable** : il noté seulement qu'il en existe un (`abuse_present`) et combien. La fiche indique « contact d'abus publié : oui », jamais l'adresse.\n\n**Ce qu'il faut lire** : `data.abuse_contacts` (liste) et `data.authoritative_rir` (le registre qui fait autorité sur cette plage).\n\n**Cas à noter** : liste vide = aucun contact publié, constat de qualité de gestion du réseau.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3.4 – Validation RPKI de l'annonce",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const d = j.data || {};",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('statut RIPEstat « ok »', function () { pm.expect(j.status).to.eql('ok'); });",
+                  "pm.test('variables asn et cidr renseignées (requête 3.1)', function () {",
+                  "  pm.expect(pm.collectionVariables.get('asn') || '').to.match(/^\\d+$/);",
+                  "  pm.expect(pm.collectionVariables.get('cidr') || '').to.match(/\\//);",
+                  "});",
+                  "pm.test('statut RPKI connu (valid, invalid ou unknown)', function () { pm.expect(['valid', 'invalid', 'unknown']).to.include(d.status); });",
+                  "pm.collectionVariables.set('rpki_statut', String(d.status || ''));",
+                  "const roas = d.validating_roas || [];",
+                  "console.log('[3.4] RPKI : ' + d.status + ' | ROA : ' + roas.length + (roas.length ? ' (longueur maximale ' + roas[0].max_length + ')' : '') + (d.status === 'invalid' ? ' | ALERTE : annonce invalide' : (d.status === 'unknown' ? ' | constat : aucune ROA ne couvre ce préfixe' : '')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://stat.ripe.net/data/rpki-validation/data.json?resource=AS{{asn}}&prefix={{cidr}}&sourceapp={{sourceapp}}",
+              "protocol": "https",
+              "host": [
+                "stat",
+                "ripe",
+                "net"
+              ],
+              "path": [
+                "data",
+                "rpki-validation",
+                "data.json"
+              ],
+              "query": [
+                {
+                  "key": "resource",
+                  "value": "AS{{asn}}"
+                },
+                {
+                  "key": "prefix",
+                  "value": "{{cidr}}"
+                },
+                {
+                  "key": "sourceapp",
+                  "value": "{{sourceapp}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : savoir si l'annonce du préfixe par l'AS est couverte par une autorisation signée (ROA, RPKI). C'est ce qui protège contre le détournement de routes (BGP hijack).\n\n**Ce qu'il faut lire** : `data.status`.\n- `valid` : une ROA autorise cet AS à annoncer ce préfixe, avec cette longueur.\n- `invalid` : une ROA existe mais ne correspond pas (mauvais AS ou préfixe trop précis) : anomalie à signaler.\n- `unknown` : aucune ROA ne couvre ce préfixe, l'annonce n'est pas protégée ; ce n'est pas une erreur, c'est un constat.\n\n`validating_roas` donne la ou les ROA trouvées, avec `max_length`.\n\n**Cas à noter** : la validation concerne le préfixe **de l'hébergeur**, pas le domaine : un `valid` rassure sur le routage, pas sur la sécurité de l'organisation.",
               "type": "text/markdown"
             }
           },

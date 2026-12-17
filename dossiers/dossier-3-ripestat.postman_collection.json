@@ -1,0 +1,355 @@
+{
+  "info": {
+    "_postman_id": "5c8eb595-046a-5964-8284-6c054c7fb693",
+    "name": "Radar – dossier 3 (RIPEstat)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": {
+      "content": "Fiche d'exposition d'un domaine par reconnaissance **passive** (projet Radar, M1 SI & SRC, RootIT Lab).\n\n- Une seule variable a changer pour un autre domaine : `domaine` (dans l'environnement).\n- A rejouer **dans l'ordre**, sans rafale : un script commun impose le délai minimum entre deux appels à une même source et ajoute le User-Agent du groupe.\n- Chaque appel est journalisé (requête, source, code HTTP, date) dans la console et dans la variable `journal`.\n- Aucune requête n'est envoyée aux systèmes du domaine étudié : uniquement des sources publiques tierces (résolveurs DNS par HTTPS, RDAP, RIPEstat, crt.sh, InternetDB, NVD, EPSS, CISA).\n- Aucun secret dans cette collection.",
+      "type": "text/markdown"
+    }
+  },
+  "item": [
+    {
+      "name": "3 – RIPEstat",
+      "description": {
+        "content": "**Dossier 3 – RIPEstat (propriétaire, hébergeur, CDN).** RIPEstat est l'API publique du RIPE NCC, le registre des adresses IP et des numéros d'AS pour l'Europe. À partir de l'IP trouvée en 1.1, on remonte : le préfixe annoncé, l'AS qui l'annonce (donc **qui exploite le réseau**), le contact d'abus et la validité RPKI de l'annonce.\n\nLe paramètre `sourceapp` (variable `{{sourceapp}}`) est obligatoire pour une utilisation correcte de l'API. Les trois dossiers précédents doivent avoir été rejoués : ce dossier a besoin de la variable `ip`.\n\n**Propriétaire, hébergeur, CDN** : trois rôles à ne pas confondre. Le **propriétaire du domaine** est le titulaire vu au dossier 2 (non reproduit). L'**hébergeur** ou l'opérateur réseau est le détenteur de l'AS qui annonce l'IP (3.1, 3.2). Un **CDN** ou un grand nuage est un hébergeur dont l'AS sert des milliers de domaines : l'IP ne dit alors presque rien sur l'organisation étudiée.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "3.1 – Préfixe et AS annonceur de l'IP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const d = j.data || {};",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('statut RIPEstat « ok »', function () { pm.expect(j.status).to.eql('ok'); });",
+                  "pm.test('variable ip renseignée (requête 1.1 rejouée avant)', function () { pm.expect(pm.collectionVariables.get('ip') || '').to.match(/^\\d+\\.\\d+\\.\\d+\\.\\d+$/); });",
+                  "const asns = d.asns || [];",
+                  "pm.test('préfixe annoncé par au moins un AS', function () { pm.expect(asns.length).to.be.above(0); });",
+                  "if (asns.length) {",
+                  "  pm.collectionVariables.set('cidr', String(d.resource || ''));",
+                  "  pm.collectionVariables.set('asn', String(asns[0].asn));",
+                  "  pm.collectionVariables.set('as_holder', String(asns[0].holder || ''));",
+                  "  pm.collectionVariables.set('as_nombre', String(asns.length));",
+                  "}",
+                  "const avert = (j.messages || []).map(function (m) { return m[1]; }).join(' | ');",
+                  "console.log('[3.1] ip ' + pm.collectionVariables.get('ip') + ' -> préfixe ' + (d.resource || '-') + ' | AS ' + (asns.length ? asns[0].asn : '-') + ' (' + (asns.length ? asns[0].holder : '-') + ') | AS annonceurs : ' + asns.length + ' | annoncé : ' + d.announced + (avert ? ' | message : ' + avert : ''));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://stat.ripe.net/data/prefix-overview/data.json?resource={{ip}}&sourceapp={{sourceapp}}",
+              "protocol": "https",
+              "host": [
+                "stat",
+                "ripe",
+                "net"
+              ],
+              "path": [
+                "data",
+                "prefix-overview",
+                "data.json"
+              ],
+              "query": [
+                {
+                  "key": "resource",
+                  "value": "{{ip}}"
+                },
+                {
+                  "key": "sourceapp",
+                  "value": "{{sourceapp}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : le plus petit préfixe réseau annoncé qui contient l'IP principale, et le ou les AS qui l'annoncent. Rangés dans les variables `cidr`, `asn` et `as_holder`.\n\n**Ce qu'il faut lire** : `data.resource` (le préfixe, par exemple `193.70.0.0/17`), `data.asns` (numéro et nom du détenteur), `data.block` (le registre qui a alloué la plage).\n\n**Cas à noter**\n- Un message `warning` « aligned to first-level less-specific » est **normal** : l'IP elle-même n'est pas annoncée seule, RIPEstat renvoie le préfixe plus large qui la contient.\n- Plusieurs AS pour un même préfixe (cas « MOAS ») : le script retient le premier et affiche leur nombre ; les autres sont à citer dans la fiche.\n- `announced` à `false` : l'IP n'est pas routée sur Internet à cet instant, constat à noter.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3.2 – AS : détenteur et nature probable",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const d = j.data || {};",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('statut RIPEstat « ok »', function () { pm.expect(j.status).to.eql('ok'); });",
+                  "pm.test('variable asn renseignée (requête 3.1 rejouée avant)', function () { pm.expect(pm.collectionVariables.get('asn') || '').to.match(/^\\d+$/); });",
+                  "const detenteur = String(d.holder || '');",
+                  "pm.test('détenteur de l\\'AS présent', function () { pm.expect(detenteur).to.not.eql(''); });",
+                  "const cdn = /cloudflare|akamai|fastly|amazon|aws|cloudfront|google|microsoft|azure|imperva|incapsula|stackpath|edgio|limelight|cdn77|bunny/i;",
+                  "const type = cdn.test(detenteur) ? 'CDN ou grand nuage probable' : 'hébergeur ou opérateur (à confirmer)';",
+                  "pm.collectionVariables.set('as_holder', detenteur);",
+                  "pm.collectionVariables.set('as_type', type);",
+                  "console.log('[3.2] AS' + pm.collectionVariables.get('asn') + ' : ' + detenteur + ' | annoncé : ' + d.announced + ' | nature (heuristique) : ' + type);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://stat.ripe.net/data/as-overview/data.json?resource=AS{{asn}}&sourceapp={{sourceapp}}",
+              "protocol": "https",
+              "host": [
+                "stat",
+                "ripe",
+                "net"
+              ],
+              "path": [
+                "data",
+                "as-overview",
+                "data.json"
+              ],
+              "query": [
+                {
+                  "key": "resource",
+                  "value": "AS{{asn}}"
+                },
+                {
+                  "key": "sourceapp",
+                  "value": "{{sourceapp}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : le détenteur de l'AS trouvé en 3.1 et la nature probable du réseau (hébergeur ou opérateur, ou CDN / grand nuage).\n\n**Ce qu'il faut lire** : `data.holder` (nom du détenteur) et `data.announced`. Le script pose `as_type` selon une **heuristique** : le nom du détenteur contient-il un CDN ou un grand nuage connu (Cloudflare, Akamai, Fastly, Amazon, Google, Microsoft...) ? C'est une aide à la lecture, pas une preuve : à confirmer par les autres éléments (CNAME en 1.1, certificats en 4).\n\n**Cas à noter**\n- Si le détenteur est un hébergeur grand public (OVH, Scaleway, Hetzner...), le domaine y est hébergé mais l'organisation étudiée n'est pas pour autant propriétaire du réseau : les services vus aux dossiers 5 et 6 relèvent de ce que **l'hébergeur** expose.\n- Si le détenteur est le domaine étudié lui-même, l'organisation exploite son propre réseau.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3.3 – Contact d'abus du réseau",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const d = j.data || {};",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('statut RIPEstat « ok »', function () { pm.expect(j.status).to.eql('ok'); });",
+                  "pm.test('liste des contacts d\\'abus présente', function () { pm.expect(Array.isArray(d.abuse_contacts)).to.eql(true); });",
+                  "const n = (d.abuse_contacts || []).length;",
+                  "pm.collectionVariables.set('abuse_present', n > 0 ? 'oui' : 'non');",
+                  "console.log('[3.3] contact d\\'abus publié : ' + (n > 0 ? 'oui (' + n + ', adresse non reproduite)' : 'non') + ' | registre faisant autorité : ' + (d.authoritative_rir || '-'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://stat.ripe.net/data/abuse-contact-finder/data.json?resource={{ip}}&sourceapp={{sourceapp}}",
+              "protocol": "https",
+              "host": [
+                "stat",
+                "ripe",
+                "net"
+              ],
+              "path": [
+                "data",
+                "abuse-contact-finder",
+                "data.json"
+              ],
+              "query": [
+                {
+                  "key": "resource",
+                  "value": "{{ip}}"
+                },
+                {
+                  "key": "sourceapp",
+                  "value": "{{sourceapp}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : savoir si le réseau qui porte l'IP publie un contact d'abus (la boîte à qui signaler un incident).\n\n**Donnée personnelle** : l'adresse du contact d'abus est une coordonnée qui peut être nominative. **Le script ne l'affiche pas et ne la range dans aucune variable** : il noté seulement qu'il en existe un (`abuse_present`) et combien. La fiche indique « contact d'abus publié : oui », jamais l'adresse.\n\n**Ce qu'il faut lire** : `data.abuse_contacts` (liste) et `data.authoritative_rir` (le registre qui fait autorité sur cette plage).\n\n**Cas à noter** : liste vide = aucun contact publié, constat de qualité de gestion du réseau.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3.4 – Validation RPKI de l'annonce",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const d = j.data || {};",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('statut RIPEstat « ok »', function () { pm.expect(j.status).to.eql('ok'); });",
+                  "pm.test('variables asn et cidr renseignées (requête 3.1)', function () {",
+                  "  pm.expect(pm.collectionVariables.get('asn') || '').to.match(/^\\d+$/);",
+                  "  pm.expect(pm.collectionVariables.get('cidr') || '').to.match(/\\//);",
+                  "});",
+                  "pm.test('statut RPKI connu (valid, invalid ou unknown)', function () { pm.expect(['valid', 'invalid', 'unknown']).to.include(d.status); });",
+                  "pm.collectionVariables.set('rpki_statut', String(d.status || ''));",
+                  "const roas = d.validating_roas || [];",
+                  "console.log('[3.4] RPKI : ' + d.status + ' | ROA : ' + roas.length + (roas.length ? ' (longueur maximale ' + roas[0].max_length + ')' : '') + (d.status === 'invalid' ? ' | ALERTE : annonce invalide' : (d.status === 'unknown' ? ' | constat : aucune ROA ne couvre ce préfixe' : '')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://stat.ripe.net/data/rpki-validation/data.json?resource=AS{{asn}}&prefix={{cidr}}&sourceapp={{sourceapp}}",
+              "protocol": "https",
+              "host": [
+                "stat",
+                "ripe",
+                "net"
+              ],
+              "path": [
+                "data",
+                "rpki-validation",
+                "data.json"
+              ],
+              "query": [
+                {
+                  "key": "resource",
+                  "value": "AS{{asn}}"
+                },
+                {
+                  "key": "prefix",
+                  "value": "{{cidr}}"
+                },
+                {
+                  "key": "sourceapp",
+                  "value": "{{sourceapp}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : savoir si l'annonce du préfixe par l'AS est couverte par une autorisation signée (ROA, RPKI). C'est ce qui protège contre le détournement de routes (BGP hijack).\n\n**Ce qu'il faut lire** : `data.status`.\n- `valid` : une ROA autorise cet AS à annoncer ce préfixe, avec cette longueur.\n- `invalid` : une ROA existe mais ne correspond pas (mauvais AS ou préfixe trop précis) : anomalie à signaler.\n- `unknown` : aucune ROA ne couvre ce préfixe, l'annonce n'est pas protégée ; ce n'est pas une erreur, c'est un constat.\n\n`validating_roas` donne la ou les ROA trouvées, avec `max_length`.\n\n**Cas à noter** : la validation concerne le préfixe **de l'hébergeur**, pas le domaine : un `valid` rassure sur le routage, pas sur la sécurité de l'organisation.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : User-Agent du groupe et respect des delais, source par source.",
+          "const hote = pm.request.url.getHost();",
+          "const ua = pm.variables.get('user_agent');",
+          "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
+          "let delais = {};",
+          "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['défaut'] || 0));",
+          "const cle = '_dernier_appel_' + hote;",
+          "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
+          "const attente = Math.max(0, dernier + delai - Date.now());",
+          "if (attente > 0) {",
+          "  console.log('[délai] ' + hote + ' : attente de ' + attente + ' ms (minimum ' + delai + ' ms entre deux appels)');",
+          "  setTimeout(function () {}, attente);",
+          "}",
+          "pm.collectionVariables.set(cle, String(Date.now() + attente));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : journal de collecte (requete, source, code HTTP, date) pour chaque appel.",
+          "const hote = pm.request.url.getHost();",
+          "pm.collectionVariables.set('_dernier_appel_' + hote, String(Date.now()));",
+          "const entree = { requete: pm.info.requestName, source: hote, http: pm.response.code, date: new Date().toISOString() };",
+          "let journal = [];",
+          "try { journal = JSON.parse(pm.collectionVariables.get('journal') || '[]'); } catch (e) { journal = []; }",
+          "journal.push(entree);",
+          "pm.collectionVariables.set('journal', JSON.stringify(journal));",
+          "console.log('[collecte] ' + entree.requete + ' | ' + entree.source + ' | HTTP ' + entree.http + ' | ' + entree.date);"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "domaine",
+      "value": "",
+      "description": "Domaine étudié. Fourni par l'environnement (un environnement par domaine). Seule valeur à changer pour un autre domaine."
+    },
+    {
+      "key": "sourceapp",
+      "value": "radar-groupe-anssi",
+      "description": "Identifiant de l'application, exige par RIPEstat (parametre sourceapp)."
+    },
+    {
+      "key": "user_agent",
+      "value": "radar-groupe-anssi/1.0",
+      "description": "User-Agent explicite du groupe, ajoute a chaque requête."
+    },
+    {
+      "key": "delais_ms",
+      "value": "{\"defaut\": 500, \"crt.sh\": 5500, \"services.nvd.nist.gov\": 6500}",
+      "description": "Délai minimum entre deux appels à une même source, en ms (JSON). NVD >= 6 s et crt.sh >= 5 s sont imposés par le sujet : on garde une marge."
+    },
+    {
+      "key": "ip",
+      "value": "",
+      "description": "IP principale du domaine. Renseignée par la requête 1.1 (Set as variable via script)."
+    },
+    {
+      "key": "sous_domaine",
+      "value": "",
+      "description": "Sous-domaine en cours de résolution (dossier 4)."
+    }
+  ]
+}
