@@ -1,0 +1,1421 @@
+openapi: 3.0.3
+info:
+  title: Radar, API d'exposition d'un nom de domaine
+  version: 1.0.0
+  description: |
+    **Contrat uniquement : cette API n'est pas implémentée.** Elle décrit ce qu'un service « Radar » exposerait
+    à partir de la fiche d'exposition d'un domaine (projet API REST, RootIT Lab). Le domaine de référence est `anssi.gouv.fr`.
+
+    ## Principe
+    Une *analyse* est la collecte **passive** d'un domaine : DNS par HTTPS, RDAP, RIPEstat, crt.sh, InternetDB, NVD, EPSS et CISA KEV.
+    L'API ne contacte jamais les systèmes du domaine étudié. Chaque donnée porte sa **provenance** (source, numéro de requête,
+    code HTTP, date de collecte), comme l'exige le sujet.
+
+    ## Parcours type
+    1. `POST /analyses` lance une analyse et répond `202` avec l'identifiant.
+    2. `GET /analyses/{analyseId}` jusqu'à ce que `statut` vaille `terminee`.
+    3. `GET /analyses/{analyseId}/fiche` (JSON ou PDF), ou une section : cartographie, certificats, expositions, vulnérabilités, fiabilité.
+
+    ## Authentification et autorisations
+    OAuth 2.0, flux *client credentials*. Trois portées : `fiches:read` (lecture), `analyses:write` (lancer une analyse),
+    `analyses:admin` (supprimer). Les jetons sont portés dans l'en-tête `Authorization: Bearer <jeton>`.
+    Seule la route `/sante` est publique. Une analyse n'est visible que par le groupe qui l'a lancée : sinon la réponse est `404`, jamais `403`,
+    pour ne pas révéler l'existence d'une analyse d'un autre groupe.
+
+    ## Sécurité (lecture OWASP API Security Top 10, 2023)
+    Voir aussi `openapi/securite.md`. En résumé : autorisation par objet et par portée, liste blanche des domaines autorisés
+    (`422 domaine_non_autorise`), validation stricte des entrées (motif du domaine, longueurs, énumérations), limitation de débit annoncée
+    par en-têtes (`429` avec `Retry-After`), pagination bornée, aucune donnée personnelle dans les schémas (les contacts des registres et les
+    adresses de rapports DMARC ne sont jamais exposés), version dans le chemin, erreurs sans détail interne.
+
+    ## Erreurs
+    Toutes les erreurs suivent le format `application/problem+json` (RFC 9457). Le champ `code` est stable et exploitable par un client :
+    `requete_invalide`, `non_authentifie`, `portee_insuffisante`, `introuvable`, `format_non_supporte`, `analyse_en_cours`,
+    `analyse_non_terminee`, `domaine_non_autorise`, `limite_debit`, `erreur_interne`, `service_indisponible`.
+  contact:
+    name: Groupe Radar (Antoine, Thomas, Jess)
+  license:
+    name: Usage pédagogique
+servers:
+  - url: https://radar.example.org/v1
+    description: Serveur fictif (contrat seulement, aucune implémentation)
+tags:
+  - name: Santé
+    description: Disponibilité du service (public).
+  - name: Analyses
+    description: Lancer, suivre et supprimer une collecte passive.
+  - name: Fiche
+    description: Résultats de l'analyse, par section ou complets.
+  - name: Référentiel
+    description: Règle de priorité et autres données de référence.
+security:
+  - oauth2: [fiches:read]
+paths:
+  /sante:
+    get:
+      tags: [Santé]
+      operationId: lireSante
+      summary: État du service
+      description: Route publique, sans authentification. Ne renvoie aucune information interne.
+      security: []
+      responses:
+        '200':
+          description: Service disponible.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sante'
+              example:
+                statut: ok
+                version: 1.0.0
+        '503':
+          $ref: '#/components/responses/ServiceIndisponible'
+  /analyses:
+    post:
+      tags: [Analyses]
+      operationId: creerAnalyse
+      summary: Lancer l'analyse passive d'un domaine
+      description: |
+        Démarre la collecte. La réponse est immédiate (`202`) ; la collecte dure environ deux minutes, car la NVD impose
+        6 secondes entre deux appels et crt.sh 5 secondes. Le domaine doit figurer dans la liste validée par l'enseignant.
+        Une seule analyse à la fois par domaine et par groupe.
+      security:
+        - oauth2: [analyses:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalyseCreation'
+            examples:
+              domaine_attribue:
+                summary: Domaine attribué, sans CVE de secours
+                value:
+                  domaine: anssi.gouv.fr
+              avec_lot:
+                summary: Avec le lot A de CVE de secours
+                value:
+                  domaine: anssi.gouv.fr
+                  lot_cve: A
+      responses:
+        '202':
+          description: Analyse acceptée, collecte en cours.
+          headers:
+            Location:
+              description: URL de l'analyse créée.
+              schema:
+                type: string
+                format: uri-reference
+                example: /v1/analyses/0b6f1c2e-6f1d-4c4e-9a53-6f2f0e5a7c11
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Analyse'
+              example:
+                id: 0b6f1c2e-6f1d-4c4e-9a53-6f2f0e5a7c11
+                domaine: anssi.gouv.fr
+                statut: en_attente
+                cree_le: '2026-12-17T13:42:00Z'
+                termine_le: null
+                lot_cve: A
+        '400':
+          $ref: '#/components/responses/RequeteInvalide'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '409':
+          $ref: '#/components/responses/AnalyseEnCours'
+        '422':
+          $ref: '#/components/responses/DomaineNonAutorise'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+    get:
+      tags: [Analyses]
+      operationId: listerAnalyses
+      summary: Lister les analyses du groupe
+      description: Liste paginée, de la plus récente à la plus ancienne. Seules les analyses du groupe authentifié sont renvoyées.
+      parameters:
+        - $ref: '#/components/parameters/FiltreDomaine'
+        - name: statut
+          in: query
+          description: Filtre sur l'état de l'analyse.
+          schema:
+            $ref: '#/components/schemas/StatutAnalyse'
+        - $ref: '#/components/parameters/Limite'
+        - $ref: '#/components/parameters/Curseur'
+      responses:
+        '200':
+          description: Page d'analyses.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageAnalyses'
+              example:
+                elements:
+                  - id: 0b6f1c2e-6f1d-4c4e-9a53-6f2f0e5a7c11
+                    domaine: anssi.gouv.fr
+                    statut: terminee
+                    cree_le: '2026-12-17T13:42:00Z'
+                    termine_le: '2026-12-17T13:43:21Z'
+                    lot_cve: A
+                curseur_suivant: null
+        '400':
+          $ref: '#/components/responses/RequeteInvalide'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+  /analyses/{analyseId}:
+    parameters:
+      - $ref: '#/components/parameters/AnalyseId'
+    get:
+      tags: [Analyses]
+      operationId: lireAnalyse
+      summary: Suivre une analyse
+      description: Renvoie l'état de l'analyse. Interroger toutes les 10 secondes au plus (voir la limitation de débit).
+      responses:
+        '200':
+          description: État de l'analyse.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Analyse'
+              example:
+                id: 0b6f1c2e-6f1d-4c4e-9a53-6f2f0e5a7c11
+                domaine: anssi.gouv.fr
+                statut: terminee
+                cree_le: '2026-12-17T13:42:00Z'
+                termine_le: '2026-12-17T13:43:21Z'
+                lot_cve: A
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+    delete:
+      tags: [Analyses]
+      operationId: supprimerAnalyse
+      summary: Supprimer une analyse et ses résultats
+      description: Suppression définitive. Réservée à la portée `analyses:admin`.
+      security:
+        - oauth2: [analyses:admin]
+      responses:
+        '204':
+          description: Analyse supprimée.
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '409':
+          $ref: '#/components/responses/AnalyseEnCours'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+  /analyses/{analyseId}/fiche:
+    parameters:
+      - $ref: '#/components/parameters/AnalyseId'
+    get:
+      tags: [Fiche]
+      operationId: lireFiche
+      summary: Fiche d'exposition complète
+      description: |
+        Les six parties de la fiche. Négociation de contenu : `application/json` (par défaut) ou `application/pdf`
+        (la fiche de 4 à 6 pages). Un autre format donne `406`.
+      responses:
+        '200':
+          description: Fiche d'exposition.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Fiche'
+              example:
+                analyse_id: 0b6f1c2e-6f1d-4c4e-9a53-6f2f0e5a7c11
+                domaine: anssi.gouv.fr
+                collecte_le: '2026-12-17T13:42:36Z'
+                synthese:
+                  - "Domaine bien tenu : enregistrement valable jusqu'au 2027-05-18, délégation signée, annonce réseau validée."
+                  - 'Hébergé chez un hébergeur grand public (OVH), une seule adresse IPv4, aucune IPv6.'
+                  - 'Messagerie verrouillée : aucun MX, SPF -all, DMARC reject.'
+                limites:
+                  - Moins de 5 sous-domaines exploitables avec crt.sh pour ce domaine.
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '406':
+          $ref: '#/components/responses/FormatNonSupporte'
+        '409':
+          $ref: '#/components/responses/AnalyseNonTerminee'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+  /analyses/{analyseId}/cartographie:
+    parameters:
+      - $ref: '#/components/parameters/AnalyseId'
+    get:
+      tags: [Fiche]
+      operationId: lireCartographie
+      summary: Cartographie (DNS, RDAP, routage, messagerie)
+      description: Adresses, préfixe et AS, hébergeur ou CDN, serveurs de noms, MX, SPF, DMARC, DNSSEC et dates d'enregistrement.
+      responses:
+        '200':
+          description: Cartographie du domaine.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cartographie'
+              example:
+                adresses:
+                  ipv4: [193.70.123.152]
+                  ipv6: []
+                routage:
+                  prefixe: 193.70.0.0/17
+                  asn: 16276
+                  detenteur: OVH SAS
+                  nature: hebergeur
+                  rpki: valid
+                  contact_abus_publie: true
+                dns:
+                  serveurs_noms:
+                    - ns1.example-dns.test
+                    - ns2.example-dns.test
+                  operateurs: [developpement-durable.gouv.fr, perf1.fr, perf1.com]
+                  dnssec:
+                    delegation_signee: true
+                    reponses_validees: true
+                messagerie:
+                  mx: []
+                  spf: v=spf1 -all
+                  dmarc:
+                    politique: reject
+                    politique_sous_domaines: reject
+                    pourcentage: 100
+                    rapports_agreges: true
+                    rapports_forensiques: true
+                enregistrement:
+                  bureau: NAMESHIELD
+                  cree_le: '2009-03-16'
+                  expire_le: '2027-05-18'
+                  jours_avant_expiration: 152
+                  statuts: [client transfer prohibited]
+                  alertes: []
+                provenance:
+                  - source: rdap.org
+                    requete: '2.1'
+                    http: 200
+                    collecte_le: '2026-12-17T13:42:30Z'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '409':
+          $ref: '#/components/responses/AnalyseNonTerminee'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+  /analyses/{analyseId}/certificats:
+    parameters:
+      - $ref: '#/components/parameters/AnalyseId'
+    get:
+      tags: [Fiche]
+      operationId: lireCertificats
+      summary: Certificats et sous-domaines
+      description: Noms dédoublonnés vus dans les journaux Certificate Transparency, autorités émettrices, certificats valides et sous-domaines résolus.
+      responses:
+        '200':
+          description: Certificats et sous-domaines.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Certificats'
+              example:
+                entrees: 6
+                certificats_distincts: 4
+                valides: 0
+                dernier_emis_le: '2021-10-02'
+                emetteurs: [Gandi, DHIMYOTIS]
+                noms: [anssi.gouv.fr, www.anssi.gouv.fr]
+                sous_domaines_resolus:
+                  - nom: www.anssi.gouv.fr
+                    statut: resolu
+                    adresses: [193.70.123.152]
+                couverture_suffisante: false
+                provenance:
+                  - source: crt.sh
+                    requete: '4.1'
+                    http: 200
+                    collecte_le: '2026-12-17T13:42:34Z'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '409':
+          $ref: '#/components/responses/AnalyseNonTerminee'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+  /analyses/{analyseId}/expositions:
+    parameters:
+      - $ref: '#/components/parameters/AnalyseId'
+    get:
+      tags: [Fiche]
+      operationId: lireExpositions
+      summary: Services exposés (InternetDB)
+      description: Ports, logiciels (CPE), étiquettes et CVE associés à chaque adresse. Une IP inconnue d'InternetDB est un résultat (`statut` = `inconnue`), pas une erreur.
+      responses:
+        '200':
+          description: Services exposés par adresse.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 50
+                items:
+                  $ref: '#/components/schemas/Exposition'
+              example:
+                - ip: 193.70.123.152
+                  statut: inconnue
+                  ports: []
+                  logiciels: []
+                  etiquettes: []
+                  cve: []
+                  perimetre: hebergeur
+                  provenance:
+                    - source: internetdb.shodan.io
+                      requete: '5.1'
+                      http: 404
+                      collecte_le: '2026-12-17T13:42:36Z'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '409':
+          $ref: '#/components/responses/AnalyseNonTerminee'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+  /analyses/{analyseId}/vulnerabilites:
+    parameters:
+      - $ref: '#/components/parameters/AnalyseId'
+    get:
+      tags: [Fiche]
+      operationId: listerVulnerabilites
+      summary: Vulnérabilités priorisées (NVD, EPSS, KEV)
+      description: Dix CVE au plus, avec CVSS, EPSS et percentile, présence dans le KEV et priorité calculée par la règle écrite (`/regle-priorite`).
+      parameters:
+        - name: priorite
+          in: query
+          description: Ne garder que cette priorité.
+          schema:
+            $ref: '#/components/schemas/Priorite'
+        - name: tri
+          in: query
+          description: Critère de tri, décroissant.
+          schema:
+            type: string
+            enum: [epss, cvss]
+            default: epss
+      responses:
+        '200':
+          description: CVE classées.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 10
+                items:
+                  $ref: '#/components/schemas/Vulnerabilite'
+              example:
+                - cve: CVE-2023-0464
+                  origine: lot_enseignant
+                  cvss:
+                    score: 7.5
+                    version: '3.1'
+                    severite: ELEVEE
+                  epss:
+                    score: 0.03985
+                    percentile: 0.90979
+                    date: '2026-12-16'
+                  kev: false
+                  priorite: P2
+                  publiee_le: '2023-03-22'
+                  justification: CVSS supérieur ou égal à 7, sans présence dans le KEV et EPSS inférieur à 0,5.
+        '400':
+          $ref: '#/components/responses/RequeteInvalide'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '409':
+          $ref: '#/components/responses/AnalyseNonTerminee'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+  /analyses/{analyseId}/fiabilite:
+    parameters:
+      - $ref: '#/components/parameters/AnalyseId'
+    get:
+      tags: [Fiche]
+      operationId: lireFiabilite
+      summary: Fiabilité des sources (six critères)
+      description: Pour chaque API utilisée, l'évaluation selon éditeur, fraîcheur, méthode, couverture, cohérence et conditions.
+      responses:
+        '200':
+          description: Tableau de fiabilité.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 20
+                items:
+                  $ref: '#/components/schemas/FiabiliteSource'
+              example:
+                - source: InternetDB
+                  criteres:
+                    editeur: Shodan, société privée spécialisée dans l'indexation des équipements exposés.
+                    fraicheur: Mise à jour chaque semaine.
+                    methode: Scans réalisés par Shodan ; CVE déduites des versions annoncées.
+                    couverture: IP inconnue (404) ; absence de donnée n'est pas absence de service.
+                    coherence: Aucun recoupement possible sans sonder la cible.
+                    conditions: Gratuit en usage non commercial, sans clé.
+                  confiance: moyenne
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '409':
+          $ref: '#/components/responses/AnalyseNonTerminee'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+  /domaines/{domaine}/fiche:
+    get:
+      tags: [Fiche]
+      operationId: lireDerniereFicheDuDomaine
+      summary: Dernière fiche terminée d'un domaine
+      description: Raccourci vers la fiche de l'analyse terminée la plus récente du groupe pour ce domaine.
+      parameters:
+        - $ref: '#/components/parameters/Domaine'
+      responses:
+        '200':
+          description: Fiche la plus récente.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Fiche'
+        '400':
+          $ref: '#/components/responses/RequeteInvalide'
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '404':
+          $ref: '#/components/responses/Introuvable'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+  /regle-priorite:
+    get:
+      tags: [Référentiel]
+      operationId: lireRegleDePriorite
+      summary: Règle de priorité des CVE
+      description: La règle écrite par le groupe, appliquée à chaque CVE de la fiche.
+      responses:
+        '200':
+          description: Règle en vigueur.
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/XRateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/XRateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/XRateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegleDePriorite'
+              example:
+                version: '1'
+                niveaux:
+                  - priorite: P1
+                    condition: Dans le KEV, ou EPSS supérieur à 0,5.
+                    justification: L'exploitation est avérée ou probable, quelle que soit la gravité théorique.
+                  - priorite: P2
+                    condition: CVSS supérieur ou égal à 7.
+                    justification: Faille grave sur le papier, sans signal d'exploitation.
+                  - priorite: P3
+                    condition: Tous les autres cas.
+                    justification: Faible gravité et peu de signaux d'exploitation.
+        '401':
+          $ref: '#/components/responses/NonAuthentifie'
+        '403':
+          $ref: '#/components/responses/PorteeInsuffisante'
+        '429':
+          $ref: '#/components/responses/LimiteDebit'
+        '500':
+          $ref: '#/components/responses/ErreurInterne'
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: OAuth 2.0, flux client credentials. Le jeton d'accès dure 15 minutes au plus.
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.radar.example.org/oauth/token
+          scopes:
+            fiches:read: Lire les analyses et les fiches du groupe.
+            analyses:write: Lancer une analyse.
+            analyses:admin: Supprimer une analyse.
+  parameters:
+    AnalyseId:
+      name: analyseId
+      in: path
+      required: true
+      description: Identifiant de l'analyse (UUID).
+      schema:
+        type: string
+        format: uuid
+      example: 0b6f1c2e-6f1d-4c4e-9a53-6f2f0e5a7c11
+    Domaine:
+      name: domaine
+      in: path
+      required: true
+      description: Nom de domaine en minuscules.
+      schema:
+        $ref: '#/components/schemas/NomDeDomaine'
+      example: anssi.gouv.fr
+    FiltreDomaine:
+      name: domaine
+      in: query
+      required: false
+      description: Ne garder que les analyses de ce domaine.
+      schema:
+        $ref: '#/components/schemas/NomDeDomaine'
+    Limite:
+      name: limite
+      in: query
+      required: false
+      description: Nombre maximal d'éléments par page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 20
+    Curseur:
+      name: curseur
+      in: query
+      required: false
+      description: Curseur opaque renvoyé par la page précédente.
+      schema:
+        type: string
+        maxLength: 200
+  headers:
+    XRateLimitLimit:
+      description: Nombre de requêtes autorisées par fenêtre de 60 secondes.
+      schema:
+        type: integer
+        example: 60
+    XRateLimitRemaining:
+      description: Requêtes restantes dans la fenêtre en cours.
+      schema:
+        type: integer
+        example: 59
+    XRateLimitReset:
+      description: Heure Unix de remise à zéro de la fenêtre.
+      schema:
+        type: integer
+        example: 1797514980
+    RetryAfter:
+      description: Nombre de secondes à attendre avant de réessayer.
+      schema:
+        type: integer
+        minimum: 1
+        example: 30
+  responses:
+    RequeteInvalide:
+      description: Requête mal formée ou paramètre invalide (code `requete_invalide`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/requete_invalide
+            title: Requête invalide
+            status: 400
+            code: requete_invalide
+            detail: Le champ « domaine » ne respecte pas le format attendu.
+    NonAuthentifie:
+      description: Jeton absent, expiré ou invalide (code `non_authentifie`).
+      headers:
+        WWW-Authenticate:
+          description: Schéma d'authentification attendu.
+          schema:
+            type: string
+            example: Bearer realm="radar"
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/non_authentifie
+            title: Non authentifié
+            status: 401
+            code: non_authentifie
+            detail: Jeton absent ou expiré.
+    PorteeInsuffisante:
+      description: Jeton valide mais portée insuffisante pour cette opération (code `portee_insuffisante`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/portee_insuffisante
+            title: Portée insuffisante
+            status: 403
+            code: portee_insuffisante
+            detail: La portée analyses:write est requise.
+    Introuvable:
+      description: Ressource inexistante, ou appartenant à un autre groupe (code `introuvable`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/introuvable
+            title: Introuvable
+            status: 404
+            code: introuvable
+            detail: Aucune analyse avec cet identifiant.
+    FormatNonSupporte:
+      description: Format demandé non disponible ; seuls JSON et PDF le sont (code `format_non_supporte`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/format_non_supporte
+            title: Format non supporté
+            status: 406
+            code: format_non_supporte
+            detail: 'Formats disponibles : application/json, application/pdf.'
+    AnalyseEnCours:
+      description: Une analyse est déjà en cours pour ce domaine, ou l'analyse visée n'est pas terminée (code `analyse_en_cours`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/analyse_en_cours
+            title: Analyse en cours
+            status: 409
+            code: analyse_en_cours
+            detail: Une analyse de ce domaine est déjà en cours.
+    AnalyseNonTerminee:
+      description: La collecte n'est pas terminée ; les résultats ne sont pas encore disponibles (code `analyse_non_terminee`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/analyse_non_terminee
+            title: Analyse non terminée
+            status: 409
+            code: analyse_non_terminee
+            detail: Réessayer quand le statut de l'analyse vaut « terminee ».
+    DomaineNonAutorise:
+      description: Domaine bien formé mais absent de la liste validée par l'enseignant (code `domaine_non_autorise`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/domaine_non_autorise
+            title: Domaine non autorisé
+            status: 422
+            code: domaine_non_autorise
+            detail: Ce domaine ne figure pas dans la liste validée. Aucune requête n'a été émise.
+    LimiteDebit:
+      description: Trop de requêtes (code `limite_debit`). Attendre `Retry-After` secondes.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+        X-RateLimit-Limit:
+          $ref: '#/components/headers/XRateLimitLimit'
+        X-RateLimit-Remaining:
+          $ref: '#/components/headers/XRateLimitRemaining'
+        X-RateLimit-Reset:
+          $ref: '#/components/headers/XRateLimitReset'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/limite_debit
+            title: Trop de requêtes
+            status: 429
+            code: limite_debit
+            detail: 60 requêtes par minute au plus.
+    ErreurInterne:
+      description: Erreur interne, sans détail technique (code `erreur_interne`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/erreur_interne
+            title: Erreur interne
+            status: 500
+            code: erreur_interne
+            detail: Une erreur est survenue. Communiquer l'identifiant de requête au support.
+    ServiceIndisponible:
+      description: Service ou source indisponible (code `service_indisponible`).
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Erreur'
+          example:
+            type: https://radar.example.org/erreurs/service_indisponible
+            title: Service indisponible
+            status: 503
+            code: service_indisponible
+            detail: Le service est momentanément indisponible.
+  schemas:
+    NomDeDomaine:
+      type: string
+      description: Nom de domaine en minuscules, étiquettes de 1 à 63 caractères, 253 au plus.
+      minLength: 4
+      maxLength: 253
+      pattern: '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
+      example: anssi.gouv.fr
+    StatutAnalyse:
+      type: string
+      enum: [en_attente, en_cours, terminee, echec]
+    Priorite:
+      type: string
+      enum: [P1, P2, P3]
+    Sante:
+      type: object
+      required: [statut, version]
+      properties:
+        statut:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+          maxLength: 20
+    AnalyseCreation:
+      type: object
+      required: [domaine]
+      additionalProperties: false
+      properties:
+        domaine:
+          $ref: '#/components/schemas/NomDeDomaine'
+        lot_cve:
+          type: string
+          nullable: true
+          enum: [A, B, null]
+          description: Lot de CVE de secours fourni par l'enseignant, utilisé seulement si InternetDB ne remonte aucune CVE.
+    Analyse:
+      type: object
+      required: [id, domaine, statut, cree_le]
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        domaine:
+          $ref: '#/components/schemas/NomDeDomaine'
+        statut:
+          $ref: '#/components/schemas/StatutAnalyse'
+        cree_le:
+          type: string
+          format: date-time
+        termine_le:
+          type: string
+          format: date-time
+          nullable: true
+        lot_cve:
+          type: string
+          nullable: true
+          enum: [A, B, null]
+    PageAnalyses:
+      type: object
+      required: [elements]
+      properties:
+        elements:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Analyse'
+        curseur_suivant:
+          type: string
+          nullable: true
+          maxLength: 200
+          description: Curseur de la page suivante, absent ou nul à la dernière page.
+    Provenance:
+      type: object
+      description: "Origine d'une donnée : source, numéro de la requête de la collection, code HTTP et date de collecte."
+      required: [source, requete, http, collecte_le]
+      properties:
+        source:
+          type: string
+          maxLength: 100
+          example: rdap.org
+        requete:
+          type: string
+          maxLength: 10
+          description: Numéro de la requête dans la collection (par exemple « 1.3 »).
+          example: '2.1'
+        http:
+          type: integer
+          minimum: 100
+          maximum: 599
+          example: 200
+        collecte_le:
+          type: string
+          format: date-time
+    Fiche:
+      type: object
+      required: [analyse_id, domaine, collecte_le, synthese]
+      properties:
+        analyse_id:
+          type: string
+          format: uuid
+        domaine:
+          $ref: '#/components/schemas/NomDeDomaine'
+        collecte_le:
+          type: string
+          format: date-time
+        synthese:
+          type: array
+          maxItems: 10
+          description: Synthèse en dix lignes au plus, lisible par un responsable non technique.
+          items:
+            type: string
+            maxLength: 400
+        cartographie:
+          $ref: '#/components/schemas/Cartographie'
+        certificats:
+          $ref: '#/components/schemas/Certificats'
+        expositions:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Exposition'
+        vulnerabilites:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/Vulnerabilite'
+        fiabilite:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/FiabiliteSource'
+        limites:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 500
+        recommandations:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/Recommandation'
+    Cartographie:
+      type: object
+      properties:
+        adresses:
+          type: object
+          properties:
+            ipv4:
+              type: array
+              maxItems: 20
+              items:
+                type: string
+                format: ipv4
+            ipv6:
+              type: array
+              maxItems: 20
+              items:
+                type: string
+                format: ipv6
+        routage:
+          type: object
+          properties:
+            prefixe:
+              type: string
+              maxLength: 50
+              example: 193.70.0.0/17
+            asn:
+              type: integer
+              minimum: 1
+              example: 16276
+            detenteur:
+              type: string
+              maxLength: 200
+            nature:
+              type: string
+              enum: [organisation, hebergeur, cdn, indetermine]
+              description: À qui appartient l'adresse (heuristique, à confirmer).
+            rpki:
+              type: string
+              enum: [valid, invalid, unknown, not-found]
+            contact_abus_publie:
+              type: boolean
+              description: Présence seule d'un contact d'abus ; l'adresse n'est jamais exposée.
+        dns:
+          type: object
+          properties:
+            serveurs_noms:
+              type: array
+              maxItems: 20
+              items:
+                type: string
+                maxLength: 253
+            operateurs:
+              type: array
+              maxItems: 20
+              items:
+                type: string
+                maxLength: 253
+            dnssec:
+              type: object
+              properties:
+                delegation_signee:
+                  type: boolean
+                reponses_validees:
+                  type: boolean
+        messagerie:
+          type: object
+          properties:
+            mx:
+              type: array
+              maxItems: 20
+              items:
+                type: string
+                maxLength: 253
+            spf:
+              type: string
+              nullable: true
+              maxLength: 500
+            dmarc:
+              type: object
+              nullable: true
+              properties:
+                politique:
+                  type: string
+                  enum: [none, quarantine, reject]
+                politique_sous_domaines:
+                  type: string
+                  enum: [none, quarantine, reject]
+                pourcentage:
+                  type: integer
+                  minimum: 0
+                  maximum: 100
+                rapports_agreges:
+                  type: boolean
+                  description: Un destinataire de rapports agrégés (rua) est déclaré ; son adresse n'est pas exposée.
+                rapports_forensiques:
+                  type: boolean
+                  description: Un destinataire de rapports forensiques (ruf) est déclaré ; son adresse n'est pas exposée.
+        enregistrement:
+          type: object
+          properties:
+            bureau:
+              type: string
+              maxLength: 200
+              description: Nom de la société, jamais un contact personnel.
+            cree_le:
+              type: string
+              format: date
+            expire_le:
+              type: string
+              format: date
+            jours_avant_expiration:
+              type: integer
+            statuts:
+              type: array
+              maxItems: 20
+              items:
+                type: string
+                maxLength: 100
+            alertes:
+              type: array
+              maxItems: 5
+              description: Expiration dans moins de 60 jours, ou délégation non signée.
+              items:
+                type: string
+                enum: [expiration_proche, delegation_non_signee]
+        provenance:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Provenance'
+    Certificats:
+      type: object
+      properties:
+        entrees:
+          type: integer
+          minimum: 0
+        certificats_distincts:
+          type: integer
+          minimum: 0
+        valides:
+          type: integer
+          minimum: 0
+        dernier_emis_le:
+          type: string
+          format: date
+          nullable: true
+        emetteurs:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 200
+        noms:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+            maxLength: 253
+        sous_domaines_resolus:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [nom, statut]
+            properties:
+              nom:
+                type: string
+                maxLength: 253
+              statut:
+                type: string
+                enum: [resolu, non_resolu]
+              adresses:
+                type: array
+                maxItems: 20
+                items:
+                  type: string
+                  maxLength: 45
+        couverture_suffisante:
+          type: boolean
+          description: Vrai si au moins 5 sous-domaines significatifs ont pu être résolus.
+        provenance:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Provenance'
+    Exposition:
+      type: object
+      required: [ip, statut]
+      properties:
+        ip:
+          type: string
+          maxLength: 45
+        statut:
+          type: string
+          enum: [connue, inconnue]
+          description: « inconnue » correspond à un 404 d'InternetDB, un résultat à noter.
+        ports:
+          type: array
+          maxItems: 200
+          items:
+            type: integer
+            minimum: 1
+            maximum: 65535
+        logiciels:
+          type: array
+          maxItems: 200
+          description: Identifiants CPE.
+          items:
+            type: string
+            maxLength: 200
+        etiquettes:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 50
+        cve:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            pattern: '^CVE-[0-9]{4}-[0-9]{4,}$'
+        perimetre:
+          type: string
+          enum: [organisation, hebergeur, cdn, indetermine]
+          description: À qui relèvent probablement ces services.
+        provenance:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/Provenance'
+    Vulnerabilite:
+      type: object
+      required: [cve, priorite]
+      properties:
+        cve:
+          type: string
+          pattern: '^CVE-[0-9]{4}-[0-9]{4,}$'
+          example: CVE-2023-0464
+        origine:
+          type: string
+          enum: [internetdb, lot_enseignant]
+          description: « lot_enseignant » = cas d'étude fourni, sans lien démontré avec le domaine.
+        cvss:
+          type: object
+          properties:
+            score:
+              type: number
+              minimum: 0
+              maximum: 10
+            version:
+              type: string
+              enum: ['2.0', '3.0', '3.1', '4.0']
+            severite:
+              type: string
+              enum: [AUCUNE, FAIBLE, MOYENNE, ELEVEE, CRITIQUE]
+        epss:
+          type: object
+          properties:
+            score:
+              type: number
+              minimum: 0
+              maximum: 1
+            percentile:
+              type: number
+              minimum: 0
+              maximum: 1
+            date:
+              type: string
+              format: date
+        kev:
+          type: boolean
+          description: Présente dans le catalogue des vulnérabilités exploitées de la CISA.
+        priorite:
+          $ref: '#/components/schemas/Priorite'
+        publiee_le:
+          type: string
+          format: date
+        justification:
+          type: string
+          maxLength: 500
+    FiabiliteSource:
+      type: object
+      required: [source, criteres, confiance]
+      properties:
+        source:
+          type: string
+          maxLength: 100
+        criteres:
+          type: object
+          required: [editeur, fraicheur, methode, couverture, coherence, conditions]
+          properties:
+            editeur:
+              type: string
+              maxLength: 500
+            fraicheur:
+              type: string
+              maxLength: 500
+            methode:
+              type: string
+              maxLength: 500
+            couverture:
+              type: string
+              maxLength: 500
+            coherence:
+              type: string
+              maxLength: 500
+            conditions:
+              type: string
+              maxLength: 500
+        confiance:
+          type: string
+          enum: [haute, moyenne, basse]
+    Recommandation:
+      type: object
+      required: [rang, priorite, texte, constat]
+      properties:
+        rang:
+          type: integer
+          minimum: 1
+          maximum: 5
+        priorite:
+          type: string
+          enum: [haute, moyenne, basse]
+        texte:
+          type: string
+          maxLength: 500
+        constat:
+          type: object
+          description: Constat daté auquel la recommandation est reliée.
+          required: [date, requete]
+          properties:
+            date:
+              type: string
+              format: date
+            requete:
+              type: string
+              maxLength: 20
+              description: Numéro de la requête de la collection (par exemple « 4.1 »).
+    RegleDePriorite:
+      type: object
+      required: [version, niveaux]
+      properties:
+        version:
+          type: string
+          maxLength: 10
+        niveaux:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            required: [priorite, condition, justification]
+            properties:
+              priorite:
+                $ref: '#/components/schemas/Priorite'
+              condition:
+                type: string
+                maxLength: 300
+              justification:
+                type: string
+                maxLength: 500
+    Erreur:
+      type: object
+      description: Erreur au format RFC 9457 (`application/problem+json`).
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+          maxLength: 200
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          enum: [requete_invalide, non_authentifie, portee_insuffisante, introuvable, format_non_supporte, analyse_en_cours, analyse_non_terminee, domaine_non_autorise, limite_debit, erreur_interne, service_indisponible]
+        detail:
+          type: string
+          maxLength: 500
+        instance:
+          type: string
+          maxLength: 200
+          description: Identifiant de la requête, à communiquer au support.
