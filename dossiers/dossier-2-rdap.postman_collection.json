@@ -1,0 +1,188 @@
+{
+  "info": {
+    "_postman_id": "a15453d6-8942-5664-9e39-b3f4e48056d2",
+    "name": "Radar – dossier 2 (RDAP)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": {
+      "content": "Fiche d'exposition d'un domaine par reconnaissance **passive** (projet Radar, M1 SI & SRC, RootIT Lab).\n\n- Une seule variable a changer pour un autre domaine : `domaine` (dans l'environnement).\n- A rejouer **dans l'ordre**, sans rafale : un script commun impose le délai minimum entre deux appels à une même source et ajoute le User-Agent du groupe.\n- Chaque appel est journalisé (requête, source, code HTTP, date) dans la console et dans la variable `journal`.\n- Aucune requête n'est envoyée aux systèmes du domaine étudié : uniquement des sources publiques tierces (résolveurs DNS par HTTPS, RDAP, RIPEstat, crt.sh, InternetDB, NVD, EPSS, CISA).\n- Aucun secret dans cette collection.",
+      "type": "text/markdown"
+    }
+  },
+  "item": [
+    {
+      "name": "2 – RDAP",
+      "description": {
+        "content": "**Dossier 2 – RDAP (données d'enregistrement du domaine).** RDAP est le successeur normalisé de WHOIS : une API REST qui répond en JSON. La requête passe par `rdap.org`, un service d'aiguillage qui **redirige** vers le serveur RDAP du registre concerné (ici le registre du TLD). Postman et Newman suivent la redirection.\n\n**Donnée personnelle** : la réponse contient aussi les contacts du titulaire, administratif et technique. Les scripts de ce dossier **ne les lisent pas** et ne les enregistrent nulle part. Seuls sont conservés le nom du bureau d'enregistrement (une société), les dates, les statuts, les serveurs de noms et l'état DNSSEC.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "2.1 – Enregistrement du domaine (RDAP)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const domaine = String(pm.variables.get('domaine') || '').toLowerCase();",
+                  "pm.test('HTTP 200 (404 : TLD sans RDAP ou nom non enregistrable tel quel)', function () { pm.response.to.have.status(200); });",
+                  "pm.test('objet RDAP de type domaine', function () { pm.expect(j.objectClassName).to.eql('domain'); });",
+                  "pm.test('le nom RDAP correspond au domaine étudié', function () { pm.expect(String(j.ldhName || '').toLowerCase()).to.eql(domaine); });",
+                  "",
+                  "// Dates : on lit uniquement les événements, jamais les contacts.",
+                  "const ev = {};",
+                  "(j.events || []).forEach(function (e) { ev[String(e.eventAction).toLowerCase()] = e.eventDate; });",
+                  "const creation = ev['registration'] || '';",
+                  "const expiration = ev['expiration'] || '';",
+                  "const modif = ev['last changed'] || '';",
+                  "let jours = null;",
+                  "if (expiration) { jours = Math.floor((Date.parse(expiration) - Date.now()) / 86400000); }",
+                  "",
+                  "// Bureau d'enregistrement : seule l'entité « registrar » est lue, et seulement son nom (une société).",
+                  "const rar = (j.entities || []).filter(function (e) { return (e.roles || []).indexOf('registrar') >= 0; })[0];",
+                  "let nomRar = '';",
+                  "if (rar && rar.vcardArray && rar.vcardArray[1]) {",
+                  "  const fn = rar.vcardArray[1].filter(function (p) { return p[0] === 'fn'; })[0];",
+                  "  if (fn) { nomRar = String(fn[3]).slice(0, 80); }",
+                  "}",
+                  "const statuts = (j.status || []).join(', ');",
+                  "const sig = j.secureDNS ? j.secureDNS.delegationSigned : undefined;",
+                  "const dnssec = sig === true ? 'signée' : (sig === false ? 'non signée' : 'information absente');",
+                  "",
+                  "// Serveurs de noms : comparaison avec le DNS (requête 1.4).",
+                  "const nsRdap = (j.nameservers || []).map(function (n) { return String(n.ldhName || '').toLowerCase().replace(/\\.$/, ''); }).sort();",
+                  "const nsDns = String(pm.collectionVariables.get('ns_hosts') || '').split(',').filter(Boolean).map(function (n) { return n.replace(/\\.$/, ''); }).sort();",
+                  "let coherence = 'comparaison impossible (rejouer 1.4 avant)';",
+                  "if (nsDns.length && nsRdap.length) {",
+                  "  const seulRdap = nsRdap.filter(function (n) { return nsDns.indexOf(n) < 0; });",
+                  "  const seulDns = nsDns.filter(function (n) { return nsRdap.indexOf(n) < 0; });",
+                  "  coherence = (!seulRdap.length && !seulDns.length) ? 'identiques' : ('différents : RDAP seul = [' + seulRdap.join(' ') + '] ; DNS seul = [' + seulDns.join(' ') + ']');",
+                  "}",
+                  "",
+                  "const alertes = [];",
+                  "if (jours !== null && jours < 0) { alertes.push('domaine expiré depuis ' + (-jours) + ' jours'); }",
+                  "else if (jours !== null && jours < 60) { alertes.push('expiration dans ' + jours + ' jours (moins de 60)'); }",
+                  "if (sig !== true) { alertes.push('délégation DNSSEC ' + dnssec); }",
+                  "",
+                  "pm.collectionVariables.set('rdap_registrar', nomRar || 'non publié');",
+                  "pm.collectionVariables.set('rdap_creation', creation || 'non publiée');",
+                  "pm.collectionVariables.set('rdap_expiration', expiration || 'non publiée');",
+                  "pm.collectionVariables.set('rdap_jours_expiration', jours === null ? '' : String(jours));",
+                  "pm.collectionVariables.set('rdap_dnssec', dnssec);",
+                  "pm.collectionVariables.set('rdap_ns', nsRdap.join(','));",
+                  "pm.collectionVariables.set('rdap_alertes', alertes.length ? alertes.join(' ; ') : 'aucune');",
+                  "console.log('[2.1] bureau d\\'enregistrement : ' + (nomRar || 'non publié') + ' | création : ' + (creation || 'non publiée') + ' | modification : ' + (modif || 'non publiée') + ' | expiration : ' + (expiration || 'non publiée') + (jours === null ? '' : ' (dans ' + jours + ' jours)'));",
+                  "console.log('[2.1] statuts : ' + (statuts || 'aucun') + ' | DNSSEC : ' + dnssec + ' | NS RDAP : ' + nsRdap.length + ' | NS RDAP et DNS : ' + coherence);",
+                  "console.log('[2.1] ALERTES : ' + pm.collectionVariables.get('rdap_alertes'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/rdap+json"
+              }
+            ],
+            "url": {
+              "raw": "https://rdap.org/domain/{{domaine}}",
+              "protocol": "https",
+              "host": [
+                "rdap",
+                "org"
+              ],
+              "path": [
+                "domain",
+                "{{domaine}}"
+              ],
+              "query": []
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : qui a enregistré le domaine et dans quel état il est : bureau d'enregistrement, dates de création, de dernière modification et d'expiration, statuts, serveurs de noms délégués, et signature DNSSEC de la délégation.\n\n**Ce qu'il faut lire**\n- `events` : `registration` (création), `expiration`, `last changed`. Le script calcule le nombre de jours avant l'expiration.\n- `status` : par exemple `client transfer prohibited` (verrou contre un transfert non voulu, bon signe) ; `pending delete` ou `redemption period` = le domaine est en train d'être perdu.\n- `secureDNS.delegationSigned` : `true` si le registre publie les enregistrements DS, donc si DNSSEC est actif pour ce domaine.\n- `nameservers` : à comparer avec les NS trouvés en 1.4 (le script le fait).\n- L'entité ayant le rôle `registrar` : le bureau d'enregistrement (une société).\n\n**Alertes posées par le script** (variable `rdap_alertes`, ligne `[2.1]` de la console) : expiration dans moins de 60 jours ou dépassée ; délégation non signée (ou information DNSSEC absente). Une alerte est un **constat à interpréter**, pas un échec de la requête.\n\n**Cas à noter**\n- **404** : le TLD ne propose pas de RDAP, ou le nom n'est pas enregistré tel quel (un sous-domaine n'a pas de fiche RDAP : utiliser le domaine enregistrable).\n- Certains registres ne publient pas toutes les dates : « non publiée » est alors un résultat.\n- « DNSSEC : information absente » : certains registres n'ajoutent le bloc `secureDNS` que lorsque la délégation est signée. L'absence est donc un indice de domaine non signé, à confirmer avec le drapeau `AD` de la requête 1.1 (résolution validée par le résolveur).\n- La délégation vue par le registre (RDAP) et celle vue en DNS (1.4) peuvent légitimement différer si les NS ont été modifiés récemment ; une différence durable est à signaler.\n- Ne pas recopier dans la fiche les contacts du titulaire.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : User-Agent du groupe et respect des delais, source par source.",
+          "const hote = pm.request.url.getHost();",
+          "const ua = pm.variables.get('user_agent');",
+          "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
+          "let delais = {};",
+          "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['défaut'] || 0));",
+          "const cle = '_dernier_appel_' + hote;",
+          "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
+          "const attente = Math.max(0, dernier + delai - Date.now());",
+          "if (attente > 0) {",
+          "  console.log('[délai] ' + hote + ' : attente de ' + attente + ' ms (minimum ' + delai + ' ms entre deux appels)');",
+          "  setTimeout(function () {}, attente);",
+          "}",
+          "pm.collectionVariables.set(cle, String(Date.now() + attente));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : journal de collecte (requete, source, code HTTP, date) pour chaque appel.",
+          "const hote = pm.request.url.getHost();",
+          "pm.collectionVariables.set('_dernier_appel_' + hote, String(Date.now()));",
+          "const entree = { requete: pm.info.requestName, source: hote, http: pm.response.code, date: new Date().toISOString() };",
+          "let journal = [];",
+          "try { journal = JSON.parse(pm.collectionVariables.get('journal') || '[]'); } catch (e) { journal = []; }",
+          "journal.push(entree);",
+          "pm.collectionVariables.set('journal', JSON.stringify(journal));",
+          "console.log('[collecte] ' + entree.requete + ' | ' + entree.source + ' | HTTP ' + entree.http + ' | ' + entree.date);"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "domaine",
+      "value": "",
+      "description": "Domaine étudié. Fourni par l'environnement (un environnement par domaine). Seule valeur à changer pour un autre domaine."
+    },
+    {
+      "key": "sourceapp",
+      "value": "radar-groupe-anssi",
+      "description": "Identifiant de l'application, exige par RIPEstat (parametre sourceapp)."
+    },
+    {
+      "key": "user_agent",
+      "value": "radar-groupe-anssi/1.0",
+      "description": "User-Agent explicite du groupe, ajoute a chaque requête."
+    },
+    {
+      "key": "delais_ms",
+      "value": "{\"defaut\": 500, \"crt.sh\": 5500, \"services.nvd.nist.gov\": 6500}",
+      "description": "Délai minimum entre deux appels à une même source, en ms (JSON). NVD >= 6 s et crt.sh >= 5 s sont imposés par le sujet : on garde une marge."
+    },
+    {
+      "key": "ip",
+      "value": "",
+      "description": "IP principale du domaine. Renseignée par la requête 1.1 (Set as variable via script)."
+    },
+    {
+      "key": "sous_domaine",
+      "value": "",
+      "description": "Sous-domaine en cours de résolution (dossier 4)."
+    }
+  ]
+}
