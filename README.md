@@ -1,0 +1,129 @@
+# Radar – fiche d'exposition par reconnaissance passive
+
+Projet « API REST pour l'administration réseau » (RootIT Lab, M1 SI et M1 SRC).
+
+Radar produit la **fiche d'exposition** d'un nom de domaine à partir de **sources publiques tierces uniquement**, grâce à une collection Postman (format v2.1) pilotée par deux variables : `domaine`, puis `ip`.
+
+- Domaine étudié par le groupe : **`anssi.gouv.fr`** (annoncé à l'enseignant et accepté).
+- Pour rejouer sur un autre domaine, **seule la variable `domaine` change**.
+
+## Cadre et règles respectées
+
+Le projet est strictement **passif** :
+
+- aucune requête vers les systèmes de la cible, hormis la résolution DNS et l'affichage de sa page d'accueil ;
+- aucun scan, aucun test d'intrusion, aucune tentative de connexion ;
+- délais imposés entre appels : **NVD ≥ 6 s**, **crt.sh ≥ 5 s** (appliqués automatiquement par la collection, voir ci-dessous) ;
+- `sourceapp` renseigné pour RIPEstat, User-Agent explicite sur chaque requête (`radar-groupe-anssi/1.0`), InternetDB utilisé hors usage commercial ;
+- **aucun secret** dans le dépôt, aucune donnée personnelle republiée (noms et courriels de contacts trouvés dans les registres, contacts d'abus) ;
+- toute découverte sérieuse n'est pas exploitée : elle est signalée à l'enseignant.
+
+## Contenu du dépôt
+
+```
+radar.postman_collection.json      Collection complète à importer (dossiers assemblés)
+dossiers/                          Un fichier par dossier, pour la relecture et le suivi Git
+  dossier-0-configuration.postman_collection.json
+  dossier-1-dns.postman_collection.json
+environnements/
+  radar-anssi.gouv.fr.postman_environment.json   Environnement d'exemple (aucun secret)
+rejeu/
+  rejeu-newman.sh                  Rejeu en ligne de commande avec Newman
+.gitignore / .gitattributes        Rapports et secrets exclus, fins de ligne normalisées
+```
+
+Le fichier `radar.postman_collection.json` est celui à importer. Les fichiers de `dossiers/` sont les mêmes dossiers pris séparément : ils servent à relire et à attribuer les contributions dossier par dossier.
+
+## Importer et rejouer dans Postman
+
+1. Postman → **Import** → `radar.postman_collection.json`.
+2. Postman → **Import** → `environnements/radar-anssi.gouv.fr.postman_environment.json`.
+3. Choisir l'environnement **« Radar – anssi.gouv.fr »** en haut à droite.
+4. Ouvrir la collection → **Run** (Collection Runner), exécuter **dans l'ordre**, sans réordonner. Aucun délai n'est à régler dans le Runner : la collection attend toute seule.
+5. Lire les résultats dans l'onglet *Test Results* et dans la console Postman (lignes `[collecte] …`).
+
+### Rejouer sur un autre domaine
+
+Deux possibilités, une seule variable à modifier :
+
+- dans Postman : changer la valeur de `domaine` dans l'environnement (ou dupliquer l'environnement, un par domaine) ;
+- en ligne de commande : `bash rejeu/rejeu-newman.sh <domaine>`.
+
+## Ordre de rejeu
+
+La collection est organisée en dossiers numérotés, à rejouer de haut en bas : chaque dossier réutilise les variables posées par les précédents.
+
+| Dossier | Contenu | Source | État |
+|---|---|---|---|
+| 0 – Configuration | Contrôle des variables, remise à zéro de l'état | Cloudflare DoH (SOA) | Fait |
+| 1 – DNS | A, AAAA, MX, NS, TXT, SPF, DMARC, comparaison Cloudflare / Google | Cloudflare DoH, Google DNS | Fait |
+| 2 – RDAP | Registrar, dates, statuts, serveurs de noms, signature DNSSEC | rdap.org | À venir |
+| 3 – RIPEstat | Préfixe, AS, contact d'abus (non republié), validation RPKI | RIPEstat | À venir |
+| 4 – crt.sh | Certificats, sous-domaines (≥ 5 résolus en DoH) | crt.sh | À venir |
+| 5 – InternetDB | Ports et vulnérabilités connus d'une IP (le 404 est un résultat) | InternetDB | À venir |
+| 6 – Vulnérabilités | CVE (10 maximum), EPSS, CISA KEV, règle de priorité P1/P2/P3 | NVD, FIRST EPSS, CISA | À venir |
+
+Ce README sera mis à jour à chaque dossier ajouté.
+
+## Variables
+
+| Variable | Rôle | Qui la renseigne |
+|---|---|---|
+| `domaine` | Domaine étudié | Environnement (seule variable à changer) |
+| `sourceapp` | Identifiant envoyé à RIPEstat (`radar-groupe-anssi`) | Collection |
+| `user_agent` | User-Agent de toutes les requêtes (`radar-groupe-anssi/1.0`) | Collection |
+| `delais_ms` | Délai minimal entre deux appels, par hôte (défaut 500 ms, crt.sh 5 500 ms, NVD 6 500 ms) | Collection |
+| `ip` | IP principale du domaine | Posée par la requête 1.1 |
+| `sous_domaine` | Sous-domaine en cours de résolution | Posée par le dossier 4 |
+| `journal` | Journal de collecte (requête, source, code HTTP, date) | Script de la collection |
+
+Les autres variables (enregistrements MX/NS/TXT, SPF, DMARC, etc.) sont posées automatiquement par les requêtes et **effacées par la requête 0.1** au début de chaque rejeu. Aucune valeur n'est recopiée à la main.
+
+## Conception de la collection
+
+- **Un script commun** (collection) ajoute le User-Agent et attend le délai propre à chaque hôte avant l'appel. Les délais NVD et crt.sh ne dépendent donc pas de la personne qui rejoue.
+- **Un journal** consigne pour chaque requête : nom, source, code HTTP et date de collecte.
+- **Chaque requête** porte un nom numéroté (« 1.3 – MX du domaine ») et une documentation : ce qu'elle cherche, comment lire la réponse, les cas à signaler.
+- Les hôtes sont écrits en clair dans les URL, pour qu'on voie d'un coup d'œil à qui chaque requête s'adresse.
+
+## Répartition des tâches et contributions
+
+Les deux membres SRC portent plutôt l'infrastructure et le réseau, le membre SI porte la sécurité et les risques. Chacun relit et sait expliquer toute requête de la collection ; les commits sont faits sous le nom de chacun.
+
+| Membre | Filière | GitHub | Responsabilités |
+|---|---|---|---|
+| Thomas | SRC | `tstg-sudo` | Infrastructure : dossiers 1 et 2, machines de rejeu, section « cartographie » de la fiche, relectures des dossiers 4 et 5 |
+| Jess | SRC | `roussjes` | Qualité et réseau : dossiers 0 et 3, assemblage de la collection, README, dépôt Git, mise en page de la fiche, endpoints et schémas OpenAPI, relecture du dossier 6 |
+| Antoine | SI | `Warzupinho` | Risques et sécurité : dossiers 4, 5 et 6, tableau de fiabilité, contrôle du respect du cadre, sections 3 à 5 de la fiche, partie sécurité OpenAPI, relectures des dossiers 1 à 3 |
+
+Les sections 1 (synthèse) et 6 (limites et recommandations) de la fiche sont rédigées à trois.
+
+## Module choisi : contrat d'API OpenAPI 3
+
+Le module retenu est la **spécification OpenAPI 3** de l'API Radar (contrat uniquement, sans implémentation). Elle sera ajoutée au dépôt sous `openapi/` : endpoints et schémas d'un côté, schémas de sécurité de l'autre.
+
+## Livrables
+
+- `radar.postman_collection.json` (v2.1) et l'environnement d'exemple sans secret ;
+- listes des sous-domaines et des CVE, avec leurs dates de collecte ;
+- fiche d'exposition en PDF (4 à 6 pages) : synthèse, cartographie, certificats et sous-domaines, services et vulnérabilités, tableau de fiabilité sur les six critères du cours (éditeur, fraîcheur, méthode, couverture, cohérence, conditions d'usage), limites et recommandations ;
+- spécification OpenAPI 3 ;
+- ce README.
+
+## Rejeu avec Newman (secours)
+
+Prérequis : Node.js et `npm install -g newman@6.2.3`.
+
+```bash
+bash rejeu/rejeu-newman.sh anssi.gouv.fr
+```
+
+Le script vérifie le format du domaine, lance la collection et écrit un rapport JSON daté dans `rapports/` (dossier ignoré par Git). Un environnement différent peut être passé en second argument.
+
+## Usage responsable
+
+Radar ne s'utilise que sur des domaines dont l'étude a été annoncée et acceptée. Les accès non autorisés à un système d'information sont punis par le Code pénal (art. 323-1 et suivants) : en cas de doute, ne pas lancer de requête et demander à l'enseignant.
+
+---
+
+Tout ou partie de ce projet est réalisé à l'aide d'un assistant IA.
