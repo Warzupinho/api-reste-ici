@@ -447,7 +447,7 @@
               ]
             },
             "description": {
-              "content": "**Ce que cherche la requête** : la politique DMARC, publiée dans le TXT de `_dmarc.<domaine>`.\n\n**Ce qu'il faut lire** : le tag **`p=`** donne la consigne appliquee aux courriers qui echouent SPF et DKIM : `none` = observation seule (aucune protection), `quarantine` = spam, `reject` = rejet. `sp=` vaut pour les sous-domaines, `pct=` pour la part de courrier concernee (100 par défaut), `rua=` / `ruf=` indiquent la présence de rapports. **Une absence de DMARC, ou `p=none`, est un constat à interpréter** dans la fiche.\n\n**Données personnelles** : les adresses de `rua` / `ruf` sont des contacts : le script noté seulement leur **présence**, jamais leur valeur.",
+              "content": "**Ce que cherche la requête** : la politique DMARC, publiée dans le TXT de `_dmarc.<domaine>`.\n\n**Ce qu'il faut lire** : le tag **`p=`** donne la consigne appliquée aux courriers qui échouent SPF et DKIM : `none` = observation seule (aucune protection), `quarantine` = spam, `reject` = rejet. `sp=` vaut pour les sous-domaines, `pct=` pour la part de courrier concernee (100 par defaut), `rua=` / `ruf=` indiquent la présence de rapports. **Une absence de DMARC, ou `p=none`, est un constat à interpréter** dans la fiche.\n\n**Données personnelles** : les adresses de `rua` / `ruf` sont des contacts : le script note seulement leur **présence**, jamais leur valeur.",
               "type": "text/markdown"
             }
           },
@@ -531,7 +531,7 @@
           "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
           "let delais = {};",
           "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
-          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['défaut'] || 0));",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['defaut'] || 0));",
           "const cle = '_dernier_appel_' + hote;",
           "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
           "const attente = Math.max(0, dernier + delai - Date.now());",
@@ -570,12 +570,12 @@
     {
       "key": "sourceapp",
       "value": "radar-groupe-anssi",
-      "description": "Identifiant de l'application, exige par RIPEstat (parametre sourceapp)."
+      "description": "Identifiant de l'application, exigé par RIPEstat (paramètre sourceapp)."
     },
     {
       "key": "user_agent",
       "value": "radar-groupe-anssi/1.0",
-      "description": "User-Agent explicite du groupe, ajoute a chaque requête."
+      "description": "User-Agent explicite du groupe, ajouté à chaque requête."
     },
     {
       "key": "delais_ms",

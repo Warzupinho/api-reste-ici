@@ -123,7 +123,7 @@
           "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
           "let delais = {};",
           "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
-          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['défaut'] || 0));",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['defaut'] || 0));",
           "const cle = '_dernier_appel_' + hote;",
           "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
           "const attente = Math.max(0, dernier + delai - Date.now());",
@@ -162,12 +162,12 @@
     {
       "key": "sourceapp",
       "value": "radar-groupe-anssi",
-      "description": "Identifiant de l'application, exige par RIPEstat (parametre sourceapp)."
+      "description": "Identifiant de l'application, exigé par RIPEstat (paramètre sourceapp)."
     },
     {
       "key": "user_agent",
       "value": "radar-groupe-anssi/1.0",
-      "description": "User-Agent explicite du groupe, ajoute a chaque requête."
+      "description": "User-Agent explicite du groupe, ajouté à chaque requête."
     },
     {
       "key": "delais_ms",

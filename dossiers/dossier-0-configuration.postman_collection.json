@@ -12,7 +12,7 @@
     {
       "name": "0 – Configuration",
       "description": {
-        "content": "Variables de collection (valeurs par défaut) :\n\n| Variable | Role |\n|---|---|\n| `domaine` | Domaine étudié. Fourni par l'environnement (un environnement par domaine). Seule valeur à changer pour un autre domaine. |\n| `sourceapp` | Identifiant de l'application, exige par RIPEstat (parametre sourceapp). |\n| `user_agent` | User-Agent explicite du groupe, ajoute a chaque requête. |\n| `delais_ms` | Délai minimum entre deux appels à une même source, en ms (JSON). NVD >= 6 s et crt.sh >= 5 s sont imposés par le sujet : on garde une marge. |\n| `ip` | IP principale du domaine. Renseignée par la requête 1.1 (Set as variable via script). |\n| `sous_domaine` | Sous-domaine en cours de résolution (dossier 4). |\n\nL'environnement ne contient que `domaine`. Les autres variables (`ip`, `spf`, ...) sont écrites par les requêtes : ne pas les saisir à la main.",
+        "content": "Variables de collection (valeurs par défaut) :\n\n| Variable | Rôle |\n|---|---|\n| `domaine` | Domaine étudié. Fourni par l'environnement (un environnement par domaine). Seule valeur à changer pour un autre domaine. |\n| `sourceapp` | Identifiant de l'application, exigé par RIPEstat (paramètre sourceapp). |\n| `user_agent` | User-Agent explicite du groupe, ajouté à chaque requête. |\n| `delais_ms` | Délai minimum entre deux appels à une même source, en ms (JSON). NVD >= 6 s et crt.sh >= 5 s sont imposés par le sujet : on garde une marge. |\n| `ip` | IP principale du domaine. Renseignée par la requête 1.1 (Set as variable via script). |\n| `sous_domaine` | Sous-domaine en cours de résolution (dossier 4). |\n\nL'environnement ne contient que `domaine`. Les autres variables (`ip`, `spf`, ...) sont écrites par les requêtes : ne pas les saisir à la main.",
         "type": "text/markdown"
       },
       "item": [
@@ -104,7 +104,7 @@
           "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
           "let delais = {};",
           "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
-          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['défaut'] || 0));",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['defaut'] || 0));",
           "const cle = '_dernier_appel_' + hote;",
           "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
           "const attente = Math.max(0, dernier + delai - Date.now());",
@@ -143,12 +143,12 @@
     {
       "key": "sourceapp",
       "value": "radar-groupe-anssi",
-      "description": "Identifiant de l'application, exige par RIPEstat (parametre sourceapp)."
+      "description": "Identifiant de l'application, exigé par RIPEstat (paramètre sourceapp)."
     },
     {
       "key": "user_agent",
       "value": "radar-groupe-anssi/1.0",
-      "description": "User-Agent explicite du groupe, ajoute a chaque requête."
+      "description": "User-Agent explicite du groupe, ajouté à chaque requête."
     },
     {
       "key": "delais_ms",

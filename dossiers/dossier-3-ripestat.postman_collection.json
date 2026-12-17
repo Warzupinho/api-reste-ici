@@ -201,7 +201,7 @@
               ]
             },
             "description": {
-              "content": "**Ce que cherche la requête** : savoir si le réseau qui porte l'IP publie un contact d'abus (la boîte à qui signaler un incident).\n\n**Donnée personnelle** : l'adresse du contact d'abus est une coordonnée qui peut être nominative. **Le script ne l'affiche pas et ne la range dans aucune variable** : il noté seulement qu'il en existe un (`abuse_present`) et combien. La fiche indique « contact d'abus publié : oui », jamais l'adresse.\n\n**Ce qu'il faut lire** : `data.abuse_contacts` (liste) et `data.authoritative_rir` (le registre qui fait autorité sur cette plage).\n\n**Cas à noter** : liste vide = aucun contact publié, constat de qualité de gestion du réseau.",
+              "content": "**Ce que cherche la requête** : savoir si le réseau qui porte l'IP publie un contact d'abus (la boîte à qui signaler un incident).\n\n**Donnée personnelle** : l'adresse du contact d'abus est une coordonnée qui peut être nominative. **Le script ne l'affiche pas et ne la range dans aucune variable** : il note seulement qu'il en existe un (`abuse_present`) et combien. La fiche indique « contact d'abus publié : oui », jamais l'adresse.\n\n**Ce qu'il faut lire** : `data.abuse_contacts` (liste) et `data.authoritative_rir` (le registre qui fait autorité sur cette plage).\n\n**Cas à noter** : liste vide = aucun contact publié, constat de qualité de gestion du réseau.",
               "type": "text/markdown"
             }
           },
@@ -290,7 +290,7 @@
           "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
           "let delais = {};",
           "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
-          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['défaut'] || 0));",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['defaut'] || 0));",
           "const cle = '_dernier_appel_' + hote;",
           "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
           "const attente = Math.max(0, dernier + delai - Date.now());",
@@ -329,12 +329,12 @@
     {
       "key": "sourceapp",
       "value": "radar-groupe-anssi",
-      "description": "Identifiant de l'application, exige par RIPEstat (parametre sourceapp)."
+      "description": "Identifiant de l'application, exigé par RIPEstat (paramètre sourceapp)."
     },
     {
       "key": "user_agent",
       "value": "radar-groupe-anssi/1.0",
-      "description": "User-Agent explicite du groupe, ajoute a chaque requête."
+      "description": "User-Agent explicite du groupe, ajouté à chaque requête."
     },
     {
       "key": "delais_ms",
