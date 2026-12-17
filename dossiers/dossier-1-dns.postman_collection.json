@@ -1,0 +1,596 @@
+{
+  "info": {
+    "_postman_id": "104cfe6b-b818-5b70-878f-d835073b5cb5",
+    "name": "Radar – dossier 1 (DNS)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": {
+      "content": "Fiche d'exposition d'un domaine par reconnaissance **passive** (projet Radar, M1 SI & SRC, RootIT Lab).\n\n- Une seule variable a changer pour un autre domaine : `domaine` (dans l'environnement).\n- A rejouer **dans l'ordre**, sans rafale : un script commun impose le délai minimum entre deux appels à une même source et ajoute le User-Agent du groupe.\n- Chaque appel est journalisé (requête, source, code HTTP, date) dans la console et dans la variable `journal`.\n- Aucune requête n'est envoyée aux systèmes du domaine étudié : uniquement des sources publiques tierces (résolveurs DNS par HTTPS, RDAP, RIPEstat, crt.sh, InternetDB, NVD, EPSS, CISA).\n- Aucun secret dans cette collection.",
+      "type": "text/markdown"
+    }
+  },
+  "item": [
+    {
+      "name": "1 – DNS (DNS par HTTPS)",
+      "description": {
+        "content": "Interrogation DNS **par HTTPS** (DoH) : aucune requête n'est envoyée aux serveurs du domaine étudié, seulement à un résolveur public tiers. Résolveur principal : Cloudflare (`cloudflare-dns.com/dns-query`, en-tete `accept: application/dns-json`) ; résolveur de comparaison : Google (`dns.google/resolve`).\n\nRejouer dans l'ordre : 1.1 renseigné `ip`, 1.8 s'en sert pour comparer. Types DNS lus : A (1), NS (2), CNAME (5), MX (15), TXT (16), AAAA (28).",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "1.1 – A du domaine (Cloudflare)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "function reponses(j, type) { return (j.Answer || []).filter(function (r) { return r.type === type; }); }",
+                  "function txt(r) { var m = String(r.data).match(/\"([^\"]*)\"/g); return m ? m.map(function (s) { return s.slice(1, -1); }).join('') : String(r.data); }",
+                  "",
+                  "const j = lire();",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR)', function () { pm.expect(j.Status).to.eql(0); });",
+                  "const a = reponses(j, 1);",
+                  "pm.test('au moins un enregistrement A', function () { pm.expect(a.length).to.be.above(0); });",
+                  "if (a.length) {",
+                  "  pm.collectionVariables.set('ip', a[0].data);",
+                  "  pm.collectionVariables.set('ips_a', a.map(function (r) { return r.data; }).join(','));",
+                  "}",
+                  "pm.test('variable ip renseignée', function () { pm.expect(pm.collectionVariables.get('ip') || '').to.match(/^\\d+\\.\\d+\\.\\d+\\.\\d+$/); });",
+                  "console.log('[1.1] ip=' + pm.collectionVariables.get('ip') + ' | A=' + a.length + ' | CNAME=' + reponses(j, 5).length + ' | AD=' + j.AD + ' | TTL=' + (a[0] ? a[0].TTL : '-'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name={{domaine}}&type=A",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "A"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : les adresses IPv4 du domaine, résolues par DNS par HTTPS chez Cloudflare. La **première adresse A** est rangée dans la variable `ip` : c'est l'IP principale que les dossiers 3 et 5 réutilisent. Toutes les adresses sont dans `ips_a`.\n\n**Ce qu'il faut lire** : `Status` (0 = NOERROR), le tableau `Answer` (type 1 = A, `data` = l'adresse, `TTL` = durée de cache en secondes), le drapeau `AD` (réponse validée par DNSSEC). Plusieurs A = répartition de charge ou CDN : noter lesquelles.\n\n**Cas à noter** : un type 5 (CNAME) dans `Answer` signale un alias vers un autre nom (souvent un CDN) ; sans A, `ip` reste vide et les dossiers 3 et 5 ne peuvent pas continuer.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.2 – AAAA du domaine",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "function reponses(j, type) { return (j.Answer || []).filter(function (r) { return r.type === type; }); }",
+                  "function txt(r) { var m = String(r.data).match(/\"([^\"]*)\"/g); return m ? m.map(function (s) { return s.slice(1, -1); }).join('') : String(r.data); }",
+                  "",
+                  "const j = lire();",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR)', function () { pm.expect(j.Status).to.eql(0); });",
+                  "const a = reponses(j, 28);",
+                  "pm.collectionVariables.set('ipv6', a.map(function (r) { return r.data; }).join(','));",
+                  "console.log('[1.2] AAAA : ' + (a.length ? a.length + ' adresse(s)' : 'aucune (constat : pas d\\'IPv6 publiée)'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name={{domaine}}&type=AAAA",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "AAAA"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : les adresses IPv6 du domaine.\n\n**Ce qu'il faut lire** : `Answer` de type 28. **Une réponse vide avec `Status` 0 n'est pas une erreur** : le nom existe mais n'a pas d'IPv6 publiée, c'est un constat (domaine accessible en IPv4 seulement).\n\n**À noter** : comparer avec 1.1. Une IPv6 appartenant à un autre préfixe que l'IPv4 peut révéler un second hébergeur.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.3 – MX du domaine",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "function reponses(j, type) { return (j.Answer || []).filter(function (r) { return r.type === type; }); }",
+                  "function txt(r) { var m = String(r.data).match(/\"([^\"]*)\"/g); return m ? m.map(function (s) { return s.slice(1, -1); }).join('') : String(r.data); }",
+                  "",
+                  "const j = lire();",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR)', function () { pm.expect(j.Status).to.eql(0); });",
+                  "const mx = reponses(j, 15).map(function (r) { var p = String(r.data).split(' '); return { prio: Number(p[0]), hote: p[1] }; })",
+                  "  .sort(function (x, y) { return x.prio - y.prio; });",
+                  "pm.collectionVariables.set('mx_hosts', mx.map(function (m) { return m.prio + ' ' + m.hote; }).join(', '));",
+                  "const nul = mx.length === 1 && mx[0].hote === '.';",
+                  "console.log('[1.3] MX : ' + (mx.length ? (nul ? 'MX nul (le domaine déclare ne pas recevoir de courrier)' : pm.collectionVariables.get('mx_hosts')) : 'aucun'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name={{domaine}}&type=MX",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "MX"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : les serveurs qui reçoivent le courrier du domaine.\n\n**Ce qu'il faut lire** : `data` = `priorite serveur.` ; la plus petite priorite est essayee en premier. Le domaine de chaque serveur designe l'hébergeur de messagerie (messagerie du FAI, suite en ligne, passerelle de filtrage...).\n\n**Cas à noter** : **aucun MX** n'interdit pas de recevoir du courrier (une MTA se rabat alors sur l'enregistrement A, RFC 5321) ; un MX `0 .` (MX nul, RFC 7505) déclare au contraire que le domaine n'en reçoit pas. A croiser avec le SPF (1.6) et le DMARC (1.7).",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.4 – NS du domaine",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "function reponses(j, type) { return (j.Answer || []).filter(function (r) { return r.type === type; }); }",
+                  "function txt(r) { var m = String(r.data).match(/\"([^\"]*)\"/g); return m ? m.map(function (s) { return s.slice(1, -1); }).join('') : String(r.data); }",
+                  "",
+                  "const j = lire();",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR)', function () { pm.expect(j.Status).to.eql(0); });",
+                  "const ns = reponses(j, 2).map(function (r) { return String(r.data).toLowerCase(); }).sort();",
+                  "pm.test('au moins un serveur de noms', function () { pm.expect(ns.length).to.be.above(0); });",
+                  "pm.collectionVariables.set('ns_hosts', ns.join(','));",
+                  "const sp = ['gouv.fr', 'asso.fr', 'co.uk', 'gov.uk', 'org.uk', 'com.au', 'com.br'];",
+                  "const parents = Array.from(new Set(ns.map(function (n) { var l = n.replace(/\\.$/, '').split('.'); var d2 = l.slice(-2).join('.'); return (sp.indexOf(d2) >= 0 ? l.slice(-3) : l.slice(-2)).join('.'); })));",
+                  "console.log('[1.4] NS : ' + ns.length + ' serveur(s), ' + parents.length + ' opérateur(s) probable(s) (heuristique sur les 2 ou 3 derniers labels) : ' + parents.join(', '));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name={{domaine}}&type=NS",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "NS"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : les serveurs de noms qui font autorité pour le domaine.\n\n**Ce qu'il faut lire** : le domaine parent de chaque serveur (`ns1.exemple.net.` -> `exemple.net`) identifié le ou les **opérateurs DNS**. Plusieurs opérateurs différents = redondance voulue ; un seul = point de defaillance unique. A rapprocher des serveurs de noms trouves dans le RDAP (dossier 2) : la delegation doit être coherente.\n\n**À noter** : le nombre de serveurs et leur répartition (mêmes opérateurs ou non).",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.5 – TXT du domaine",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "function reponses(j, type) { return (j.Answer || []).filter(function (r) { return r.type === type; }); }",
+                  "function txt(r) { var m = String(r.data).match(/\"([^\"]*)\"/g); return m ? m.map(function (s) { return s.slice(1, -1); }).join('') : String(r.data); }",
+                  "",
+                  "const j = lire();",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR)', function () { pm.expect(j.Status).to.eql(0); });",
+                  "const t = reponses(j, 16).map(txt);",
+                  "pm.collectionVariables.set('txt_count', String(t.length));",
+                  "const genres = t.map(function (v) { var m = v.match(/^([a-z0-9._-]+)[=:]/i); return m ? m[1].toLowerCase() : (v.indexOf('v=') === 0 ? 'v' : 'autre'); });",
+                  "console.log('[1.5] TXT : ' + t.length + ' enregistrement(s) ; types : ' + genres.join(', '));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name={{domaine}}&type=TXT",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "TXT"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : tous les enregistrements TXT du domaine.\n\n**Ce qu'il faut lire** : chaque TXT dit quelque chose de l'organisation. `v=spf1 ...` : politique d'envoi de courrier (détaillée en 1.6). `google-site-verification=`, `MS=`, `atlassian-domain-verification=`... : jetons de validation laisses par des **services tiers utilisés** (messagerie, outils collaboratifs) ; leur liste est une cartographie des fournisseurs. Un TXT est limité à 255 caractères par morceau : les morceaux sont recollés par le script.\n\n**À noter** : ne pas republier de jetons dans la fiche, seulement le **type** de service qu'ils révèlent.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.6 – SPF du domaine",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "function reponses(j, type) { return (j.Answer || []).filter(function (r) { return r.type === type; }); }",
+                  "function txt(r) { var m = String(r.data).match(/\"([^\"]*)\"/g); return m ? m.map(function (s) { return s.slice(1, -1); }).join('') : String(r.data); }",
+                  "",
+                  "const j = lire();",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR)', function () { pm.expect(j.Status).to.eql(0); });",
+                  "const spfs = reponses(j, 16).map(txt).filter(function (v) { return /^v=spf1(\\s|$)/i.test(v); });",
+                  "pm.test('au plus un enregistrement SPF (plusieurs = permerror)', function () { pm.expect(spfs.length).to.be.at.most(1); });",
+                  "if (spfs.length) {",
+                  "  const s = spfs[0];",
+                  "  pm.collectionVariables.set('spf', s);",
+                  "  const m = s.match(/(^|\\s)([+\\-~?]?)all(\\s|$)/i);",
+                  "  const q = m ? (m[2] || '+') : 'absent';",
+                  "  const verdict = { '-': 'strict (rejet)', '~': 'tolérant (soft fail)', '?': 'neutre (aucune protection)', '+': 'ouvert (aucune protection)', 'absent': 'sans all : incomplet' }[q];",
+                  "  const lookups = (s.match(/(^|\\s)[+\\-~?]?(include:|a(:|\\s|\\/|$)|mx(:|\\s|\\/|$)|ptr|exists:)|redirect=/gi) || []).length;",
+                  "  console.log('[1.6] SPF : ' + s + ' | qualificateur all : ' + q + ' -> ' + verdict + ' | mécanismes à résolution DNS (estimation) : ' + lookups);",
+                  "} else {",
+                  "  pm.collectionVariables.set('spf', '');",
+                  "  console.log('[1.6] SPF : aucun enregistrement v=spf1 (constat : n\\'importe qui peut usurper le domaine sans que SPF le signale)');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name={{domaine}}&type=TXT",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "TXT"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : la politique SPF, le TXT qui commence par `v=spf1` (même requête DNS que 1.5, lue pour sa seule partie SPF). Le contenu est rangé dans `spf`.\n\n**Ce qu'il faut lire** : la fin du TXT indique ce qui est fait des expéditeurs non listes. **`-all`** (rejet) est la plus stricte ; **`~all`** (soft fail) est une tolérance ; **`?all`** ou **`+all`** n'apportent aucune protection ; **sans `all`**, la politique est incomplete. `v=spf1 -all` seul = le domaine déclare **n'envoyer aucun courrier**. Les mécanismes `include:` listent les services autorisés à envoyer pour le domaine (fournisseurs a nommer dans la fiche).\n\n**Cas à noter** : plus d'un TXT `v=spf1` est une erreur de configuration (RFC 7208, `permerror`) ; plus de 10 mécanismes qui déclenchent une résolution DNS dépassent la limite de la RFC (estimation faite ici sans suivre les `include`, ce qui demanderait d'autres requêtes).",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.7 – DMARC du domaine",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "function reponses(j, type) { return (j.Answer || []).filter(function (r) { return r.type === type; }); }",
+                  "function txt(r) { var m = String(r.data).match(/\"([^\"]*)\"/g); return m ? m.map(function (s) { return s.slice(1, -1); }).join('') : String(r.data); }",
+                  "",
+                  "const j = lire();",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR) ou 3 (NXDOMAIN : pas de DMARC)', function () { pm.expect([0, 3]).to.include(j.Status); });",
+                  "const d = reponses(j, 16).map(txt).filter(function (v) { return /^v=DMARC1\\s*;/i.test(v); });",
+                  "if (d.length) {",
+                  "  const tags = {};",
+                  "  d[0].split(';').forEach(function (p) { var kv = p.split('='); if (kv.length > 1) { tags[kv[0].trim().toLowerCase()] = kv.slice(1).join('=').trim(); } });",
+                  "  pm.test('tag p= connu (none, quarantine, reject)', function () { pm.expect(['none', 'quarantine', 'reject']).to.include((tags.p || '').toLowerCase()); });",
+                  "  const resume = 'p=' + tags.p + ' sp=' + (tags.sp || '(=p)') + ' pct=' + (tags.pct || '100') + ' rua=' + (tags.rua ? 'présent' : 'absent') + ' ruf=' + (tags.ruf ? 'présent' : 'absent');",
+                  "  pm.collectionVariables.set('dmarc_politique', resume);",
+                  "  console.log('[1.7] DMARC : ' + resume);",
+                  "} else {",
+                  "  pm.collectionVariables.set('dmarc_politique', 'absent');",
+                  "  console.log('[1.7] DMARC : aucun enregistrement (constat : pas de politique contre l\\'usurpation du domaine)');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name=_dmarc.{{domaine}}&type=TXT",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "_dmarc.{{domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "TXT"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : la politique DMARC, publiée dans le TXT de `_dmarc.<domaine>`.\n\n**Ce qu'il faut lire** : le tag **`p=`** donne la consigne appliquee aux courriers qui echouent SPF et DKIM : `none` = observation seule (aucune protection), `quarantine` = spam, `reject` = rejet. `sp=` vaut pour les sous-domaines, `pct=` pour la part de courrier concernee (100 par défaut), `rua=` / `ruf=` indiquent la présence de rapports. **Une absence de DMARC, ou `p=none`, est un constat à interpréter** dans la fiche.\n\n**Données personnelles** : les adresses de `rua` / `ruf` sont des contacts : le script noté seulement leur **présence**, jamais leur valeur.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.8 – A du domaine (Google) et comparaison",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR)', function () { pm.expect(j.Status).to.eql(0); });",
+                  "const g = (j.Answer || []).filter(function (r) { return r.type === 1; }).map(function (r) { return r.data; }).sort();",
+                  "pm.collectionVariables.set('ip_google', g.join(','));",
+                  "const c = (pm.collectionVariables.get('ips_a') || '').split(',').filter(Boolean).sort();",
+                  "const communes = g.filter(function (x) { return c.indexOf(x) >= 0; });",
+                  "let ecart;",
+                  "if (c.join() === g.join()) { ecart = 'identique'; }",
+                  "else if (communes.length) { ecart = 'partiel : Cloudflare ' + c.join('/') + ' | Google ' + g.join('/'); }",
+                  "else { ecart = 'différent : Cloudflare ' + c.join('/') + ' | Google ' + g.join('/'); }",
+                  "pm.collectionVariables.set('ecart_resolveurs', ecart);",
+                  "pm.test('comparaison effectuée (une différence est un constat, pas un échec)', function () { pm.expect(ecart).to.be.a('string').and.not.eql(''); });",
+                  "console.log('[1.8] Cloudflare vs Google : ' + ecart + ' | AD Google=' + j.AD + ' | ' + (j.Comment || ''));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "https://dns.google/resolve?name={{domaine}}&type=A",
+              "protocol": "https",
+              "host": [
+                "dns",
+                "google"
+              ],
+              "path": [
+                "resolve"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "A"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : la même question que 1.1, posée à un autre résolveur public (Google, `dns.google/resolve`), pour **détecter et expliquer toute différence**. Les adresses sont rangées dans `ip_google`, l'écart éventuel dans `ecart_resolveurs`.\n\n**Ce qu'il faut lire** : `Answer` (adresses, `TTL`), `AD` (validation DNSSEC), `Comment` (serveur qui a répondu). Le script compare les ensembles d'adresses de 1.1 et 1.8.\n\n**Pourquoi deux résolveurs peuvent différer** : répartition géographique (le serveur autoritaire répond selon la position du résolveur, souvent avec l'indication du sous-réseau du client), rotation des adresses (ordre ou sous-ensemble différent à chaque requête), caches à des moments différents (TTL restant différent, ancienne adresse encore en cache après un changement), validation DNSSEC différente (`AD`), filtrage ou blocage propre à un résolveur. **Une différence n'est pas une erreur : c'est un constat à expliquer dans la fiche.**",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : User-Agent du groupe et respect des delais, source par source.",
+          "const hote = pm.request.url.getHost();",
+          "const ua = pm.variables.get('user_agent');",
+          "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
+          "let delais = {};",
+          "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['défaut'] || 0));",
+          "const cle = '_dernier_appel_' + hote;",
+          "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
+          "const attente = Math.max(0, dernier + delai - Date.now());",
+          "if (attente > 0) {",
+          "  console.log('[délai] ' + hote + ' : attente de ' + attente + ' ms (minimum ' + delai + ' ms entre deux appels)');",
+          "  setTimeout(function () {}, attente);",
+          "}",
+          "pm.collectionVariables.set(cle, String(Date.now() + attente));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : journal de collecte (requete, source, code HTTP, date) pour chaque appel.",
+          "const hote = pm.request.url.getHost();",
+          "pm.collectionVariables.set('_dernier_appel_' + hote, String(Date.now()));",
+          "const entree = { requete: pm.info.requestName, source: hote, http: pm.response.code, date: new Date().toISOString() };",
+          "let journal = [];",
+          "try { journal = JSON.parse(pm.collectionVariables.get('journal') || '[]'); } catch (e) { journal = []; }",
+          "journal.push(entree);",
+          "pm.collectionVariables.set('journal', JSON.stringify(journal));",
+          "console.log('[collecte] ' + entree.requete + ' | ' + entree.source + ' | HTTP ' + entree.http + ' | ' + entree.date);"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "domaine",
+      "value": "",
+      "description": "Domaine étudié. Fourni par l'environnement (un environnement par domaine). Seule valeur à changer pour un autre domaine."
+    },
+    {
+      "key": "sourceapp",
+      "value": "radar-groupe-anssi",
+      "description": "Identifiant de l'application, exige par RIPEstat (parametre sourceapp)."
+    },
+    {
+      "key": "user_agent",
+      "value": "radar-groupe-anssi/1.0",
+      "description": "User-Agent explicite du groupe, ajoute a chaque requête."
+    },
+    {
+      "key": "delais_ms",
+      "value": "{\"defaut\": 500, \"crt.sh\": 5500, \"services.nvd.nist.gov\": 6500}",
+      "description": "Délai minimum entre deux appels à une même source, en ms (JSON). NVD >= 6 s et crt.sh >= 5 s sont imposés par le sujet : on garde une marge."
+    },
+    {
+      "key": "ip",
+      "value": "",
+      "description": "IP principale du domaine. Renseignée par la requête 1.1 (Set as variable via script)."
+    },
+    {
+      "key": "sous_domaine",
+      "value": "",
+      "description": "Sous-domaine en cours de résolution (dossier 4)."
+    }
+  ]
+}
