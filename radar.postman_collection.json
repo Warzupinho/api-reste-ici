@@ -24,7 +24,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const vars = [\"ip\", \"ips_a\", \"ipv6\", \"mx_hosts\", \"ns_hosts\", \"txt_count\", \"spf\", \"dmarc_politique\", \"ip_google\", \"ecart_resolveurs\", \"sous_domaine\", \"journal\", \"rdap_registrar\", \"rdap_creation\", \"rdap_expiration\", \"rdap_jours_expiration\", \"rdap_dnssec\", \"rdap_ns\", \"rdap_alertes\", \"cidr\", \"asn\", \"as_holder\", \"as_nombre\", \"as_type\", \"abuse_present\", \"rpki_statut\"];",
+                  "const vars = [\"ip\", \"ips_a\", \"ipv6\", \"mx_hosts\", \"ns_hosts\", \"txt_count\", \"spf\", \"dmarc_politique\", \"ip_google\", \"ecart_resolveurs\", \"sous_domaine\", \"journal\", \"rdap_registrar\", \"rdap_creation\", \"rdap_expiration\", \"rdap_jours_expiration\", \"rdap_dnssec\", \"rdap_ns\", \"rdap_alertes\", \"cidr\", \"asn\", \"as_holder\", \"as_nombre\", \"as_type\", \"abuse_present\", \"rpki_statut\", \"crt_essais\", \"crt_ok\", \"crt_entrees\", \"crt_certificats\", \"crt_valides\", \"crt_emetteurs\", \"sous_domaines\", \"sd_file\", \"sd_resultats\", \"sd_vide\", \"idb_statut\", \"idb_ports\", \"idb_cpes\", \"idb_tags\", \"idb_hostnames\", \"idb_vulns\", \"cves\", \"cve_origine\", \"cve_file\", \"cve_courante\", \"nvd_resultats\", \"kev_resultats\", \"kev_version\", \"kev_date\", \"epss_date\", \"cve_table\"];",
                   "vars.forEach(function (v) { pm.collectionVariables.unset(v); });",
                   "console.log('[remise à zéro] ' + vars.join(', '));"
                 ]
@@ -962,6 +962,547 @@
             },
             "description": {
               "content": "**Ce que cherche la requête** : savoir si l'annonce du préfixe par l'AS est couverte par une autorisation signée (ROA, RPKI). C'est ce qui protège contre le détournement de routes (BGP hijack).\n\n**Ce qu'il faut lire** : `data.status`.\n- `valid` : une ROA autorise cet AS à annoncer ce préfixe, avec cette longueur.\n- `invalid` : une ROA existe mais ne correspond pas (mauvais AS ou préfixe trop précis) : anomalie à signaler.\n- `unknown` : aucune ROA ne couvre ce préfixe, l'annonce n'est pas protégée ; ce n'est pas une erreur, c'est un constat.\n\n`validating_roas` donne la ou les ROA trouvées, avec `max_length`.\n\n**Cas à noter** : la validation concerne le préfixe **de l'hébergeur**, pas le domaine : un `valid` rassure sur le routage, pas sur la sécurité de l'organisation.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4 – Certificats et sous-domaines (crt.sh)",
+      "description": {
+        "content": "**Dossier 4 – Certificats et sous-domaines (crt.sh).** Chaque certificat TLS émis par une autorité publique est inscrit dans des journaux publics (Certificate Transparency). `crt.sh` les interroge. On y lit les **noms** que l'organisation a mis dans ses certificats, donc une grande partie de ses sous-domaines, sans jamais interroger ses serveurs.\n\nDeux requêtes : 4.1 récupère les certificats du domaine ; 4.2 résout, par DNS par HTTPS, un échantillon de sous-domaines trouvés (une requête par sous-domaine, grâce à la variable `sous_domaine`).\n\n**Délai** : crt.sh impose au moins 5 secondes entre deux appels. Le script commun attend 5,5 secondes. crt.sh est **lent et parfois indisponible** (20 à 30 secondes de réponse, erreurs 502 ou 503) : le script retente jusqu'à deux fois ; si crt.sh ne répond toujours pas, rejouer plus tard est une réponse normale, et c'est un élément de fiabilité à noter dans la fiche.\n\n**Données personnelles** : un certificat peut contenir une adresse de courriel. Le script ne garde que les noms d'hôtes (valeurs ayant la forme d'un nom de domaine) et écarte tout le reste.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "4.1 – Certificats du domaine (crt.sh)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return null; } }",
+                  "const j = lire();",
+                  "const domaine = String(pm.variables.get('domaine') || '').toLowerCase();",
+                  "// crt.sh est souvent surchargé (502, 503) : jusqu'à 2 nouveaux essais, séparés par le délai imposé, avant de conclure.",
+                  "const essais = Number(pm.collectionVariables.get('crt_essais') || 0);",
+                  "if ((pm.response.code !== 200 || !Array.isArray(j)) && essais < 2) {",
+                  "  pm.collectionVariables.set('crt_essais', String(essais + 1));",
+                  "  console.log('[4.1] crt.sh a répondu HTTP ' + pm.response.code + ' : nouvel essai (' + (essais + 1) + ' sur 2) après le délai imposé');",
+                  "  postman.setNextRequest(pm.info.requestName);",
+                  "  return;",
+                  "}",
+                  "pm.collectionVariables.set('crt_ok', (pm.response.code === 200 && Array.isArray(j)) ? 'oui' : 'non');",
+                  "pm.test('HTTP 200 (502 ou 503 : crt.sh surchargé, rejouer plus tard)', function () { pm.response.to.have.status(200); });",
+                  "pm.test('réponse JSON de type tableau', function () { pm.expect(Array.isArray(j)).to.eql(true); });",
+                  "const entrees = Array.isArray(j) ? j : [];",
+                  "const maintenant = Date.now();",
+                  "const reHote = /^(\\*\\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$/;",
+                  "const noms = new Set();",
+                  "const jokers = new Set();",
+                  "let autres = 0;",
+                  "const certs = {};",
+                  "function emetteur(s) {",
+                  "  const m = String(s).match(/(?:^|, )O=([^,]+)/) || String(s).match(/(?:^|, )CN=([^,]+)/);",
+                  "  return m ? m[1] : 'inconnu';",
+                  "}",
+                  "entrees.forEach(function (e) {",
+                  "  String(e.name_value || '').split('\\n').forEach(function (n) {",
+                  "    n = n.trim().toLowerCase();",
+                  "    if (!reHote.test(n)) { return; }",
+                  "    const nu = n.replace(/^\\*\\./, '');",
+                  "    if (nu !== domaine && nu.slice(-(domaine.length + 1)) !== '.' + domaine) { autres += 1; return; }",
+                  "    if (n.indexOf('*.') === 0) { jokers.add(n); } else { noms.add(n); }",
+                  "  });",
+                  "  // Un même certificat apparaît deux fois (précertificat et certificat final) : on fusionne par numéro de série.",
+                  "  const cle = e.serial_number + '|' + e.issuer_ca_id;",
+                  "  certs[cle] = { debut: Date.parse(e.not_before + 'Z'), fin: Date.parse(e.not_after + 'Z'), emetteur: emetteur(e.issuer_name) };",
+                  "});",
+                  "const liste = Object.keys(certs).map(function (k) { return certs[k]; });",
+                  "const valides = liste.filter(function (c) { return c.debut <= maintenant && maintenant <= c.fin; });",
+                  "const bientot = valides.filter(function (c) { return c.fin - maintenant < 30 * 86400000; });",
+                  "const dernier = liste.length ? new Date(Math.max.apply(null, liste.map(function (c) { return c.debut; }))).toISOString().slice(0, 10) : 'aucun';",
+                  "const premier = liste.length ? new Date(Math.min.apply(null, liste.map(function (c) { return c.debut; }))).toISOString().slice(0, 10) : 'aucun';",
+                  "const parEmetteur = {};",
+                  "liste.forEach(function (c) { parEmetteur[c.emetteur] = (parEmetteur[c.emetteur] || 0) + 1; });",
+                  "const emetteurs = Object.keys(parEmetteur).sort(function (a, b) { return parEmetteur[b] - parEmetteur[a]; })",
+                  "  .map(function (k) { return k + ' : ' + parEmetteur[k]; }).join(' | ');",
+                  "const aleatoire = /^[0-9a-f]{20,}$/;",
+                  "const candidats = Array.from(noms).filter(function (n) { return n !== domaine && !aleatoire.test(n.split('.')[0]); }).sort();",
+                  "const file = candidats.slice(0, 20);",
+                  "pm.collectionVariables.set('sous_domaines', JSON.stringify(Array.from(noms).sort()));",
+                  "pm.collectionVariables.set('sd_file', JSON.stringify(file));",
+                  "pm.collectionVariables.set('sd_resultats', '[]');",
+                  "pm.collectionVariables.set('crt_entrees', String(entrees.length));",
+                  "pm.collectionVariables.set('crt_certificats', String(liste.length));",
+                  "pm.collectionVariables.set('crt_valides', String(valides.length));",
+                  "pm.collectionVariables.set('crt_emetteurs', emetteurs);",
+                  "const date = new Date().toISOString();",
+                  "console.log('[4.1] ' + entrees.length + ' entrées, ' + liste.length + ' certificats distincts, ' + valides.length + ' valides à ce jour (' + bientot.length + ' expirent dans moins de 30 jours) | premier émis : ' + premier + ' | dernier émis : ' + dernier);",
+                  "console.log('[4.1] noms de machines uniques : ' + noms.size + ' | jokers : ' + jokers.size + ' | noms d\\'autres domaines ignorés : ' + autres + ' | émetteurs : ' + (emetteurs || 'aucun'));",
+                  "console.log('[4.1] sous-domaines retenus pour la résolution (20 au plus, noms aléatoires écartés) : ' + file.length);",
+                  "Array.from(noms).sort().forEach(function (n) { console.log('[LIVRABLE-NOM] ' + n + ';' + date); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "https://crt.sh/?q=%25.{{domaine}}&output=json",
+              "protocol": "https",
+              "host": [
+                "crt",
+                "sh"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "%25.{{domaine}}"
+                },
+                {
+                  "key": "output",
+                  "value": "json"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : tous les certificats publics connus dont un nom se termine par le domaine étudié (`%.<domaine>`), et à travers eux les noms de machines, les autorités émettrices et les dates de validité.\n\n**Ce que fait le script** : fusionne les doublons (précertificat et certificat final portent le même numéro de série), garde uniquement les noms d'hôtes du domaine étudié, compte les certificats **valides à ce jour** et ceux qui expirent dans moins de 30 jours, résume les émetteurs, et prépare une file de 20 sous-domaines au plus (variable `sd_file`) pour la requête 4.2. Les noms qui sont de longues chaînes hexadécimales (jetons générés automatiquement) sont écartés de la file.\n\n**Ce qu'il faut lire**\n- Les **sous-domaines** révèlent des services : `vpn`, `mail`, `webmail`, `dev`, `test`, `preprod`, `admin`, `api`... Un nom de préproduction ou d'administration exposé est à noter, **sans jamais s'y connecter**.\n- Les **émetteurs** : un seul émetteur ou plusieurs (et lesquels) renseigne sur la gestion des certificats.\n- Les **dates** : aucun certificat valide à ce jour, ou des certificats arrivant à échéance, sont des constats de fiabilité.\n- Un **joker** (`*.exemple.fr`) cache des sous-domaines : il couvre des noms qu'on ne verra donc jamais dans la liste.\n\n**Cas à noter**\n- **Couverture** : crt.sh ne voit que ce qui a été journalisé. Peu de noms ne signifie pas peu de services : c'est la **limite de couverture** à indiquer dans la fiche.\n- Les certificats peuvent avoir été émis pour une **autre organisation** qui partage un nom (certificats multi-noms) : le script écarte les noms d'autres domaines et les compte.\n- Réponse lente ou erreur 5xx : voir le texte du dossier.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "4.2 – Résolution des sous-domaines (DNS par HTTPS)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Sort le prochain sous-domaine de la file (posée par 4.1) et le place dans la variable sous_domaine.",
+                  "let file = [];",
+                  "try { file = JSON.parse(pm.collectionVariables.get('sd_file') || '[]'); } catch (e) { file = []; }",
+                  "if (file.length) {",
+                  "  pm.collectionVariables.set('sous_domaine', file.shift());",
+                  "  pm.collectionVariables.set('sd_file', JSON.stringify(file));",
+                  "  pm.collectionVariables.set('sd_vide', '');",
+                  "} else {",
+                  "  pm.collectionVariables.set('sous_domaine', pm.variables.get('domaine'));",
+                  "  pm.collectionVariables.set('sd_vide', 'oui');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "function reponses(j, type) { return (j.Answer || []).filter(function (r) { return r.type === type; }); }",
+                  "function txt(r) { var m = String(r.data).match(/\"([^\"]*)\"/g); return m ? m.map(function (s) { return s.slice(1, -1); }).join('') : String(r.data); }",
+                  "",
+                  "const j = lire();",
+                  "const nom = pm.collectionVariables.get('sous_domaine');",
+                  "const vide = pm.collectionVariables.get('sd_vide') === 'oui';",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR) ou 3 (NXDOMAIN : nom absent du DNS)', function () { pm.expect([0, 3]).to.include(j.Status); });",
+                  "const a = reponses(j, 1).map(function (r) { return r.data; });",
+                  "const c = reponses(j, 5).map(function (r) { return String(r.data).replace(/\\.$/, ''); });",
+                  "const statut = j.Status === 3 ? 'inexistant' : (a.length ? 'résolu' : 'sans A');",
+                  "const ip = pm.collectionVariables.get('ip') || '';",
+                  "const memeIp = a.indexOf(ip) >= 0 ? 'même IP que le domaine' : (a.length ? 'autre IP' : '-');",
+                  "let res = [];",
+                  "try { res = JSON.parse(pm.collectionVariables.get('sd_resultats') || '[]'); } catch (e) { res = []; }",
+                  "if (!vide) { res.push({ nom: nom, statut: statut, ips: a, cname: c[0] || '', meme_ip: memeIp, date: new Date().toISOString() }); }",
+                  "pm.collectionVariables.set('sd_resultats', JSON.stringify(res));",
+                  "console.log('[4.2] ' + nom + ' : ' + statut + (a.length ? ' -> ' + a.join(', ') : '') + (c.length ? ' | CNAME ' + c[0] : '') + ' | ' + memeIp + (vide ? ' | (file vide : domaine seul, non compté)' : ''));",
+                  "if (!vide) { console.log('[LIVRABLE-SD] ' + nom + ';' + statut + ';' + a.join('/') + ';' + (c[0] || '') + ';' + new Date().toISOString()); }",
+                  "let reste = [];",
+                  "try { reste = JSON.parse(pm.collectionVariables.get('sd_file') || '[]'); } catch (e) { reste = []; }",
+                  "const deja = res.filter(function (r) { return r.statut === 'résolu'; }).length;",
+                  "if (deja >= 8) { reste = []; pm.collectionVariables.set('sd_file', '[]'); }",
+                  "if (reste.length) {",
+                  "  postman.setNextRequest(pm.info.requestName);",
+                  "} else {",
+                  "  const ok = res.filter(function (r) { return r.statut === 'résolu'; }).length;",
+                  "  const crtOk = pm.collectionVariables.get('crt_ok') === 'oui';",
+                  "  console.log('[4.2] BILAN : ' + ok + ' sous-domaine(s) résolu(s) sur ' + res.length + ' testé(s)' + (!crtOk ? ' | ATTENTION : crt.sh n\\'a pas répondu correctement (4.1) : aucun résultat exploitable, rejouer plus tard' : (ok < 5 ? ' | CONSTAT : moins de 5 résolus (le sujet en demande 5 au moins) : limite de couverture de crt.sh à signaler' : '')));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name={{sous_domaine}}&type=A",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{sous_domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "A"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : savoir si chaque sous-domaine trouvé en 4.1 existe encore dans le DNS, vers quelles adresses il pointe, et s'il passe par un alias (CNAME, souvent un hébergeur ou un CDN). C'est une simple résolution DNS auprès de Cloudflare : aucun paquet n'est envoyé aux machines de l'organisation.\n\n**Comment ça boucle** : la requête se rejoue **une fois par sous-domaine** de la file (20 au plus, et elle s'arrête dès que 8 sont résolus : le sujet en demande 5 au moins, la marge évite de passer sous le seuil quand certains noms n'existent plus). À chaque tour, le script de pré-requête prend le premier nom de la file et le place dans `sous_domaine` ; en fin de requête, s'il reste des noms, il demande à Postman de rejouer cette même requête (`setNextRequest`). Quand la file est vide, on passe à la suite.\n\n**Ce qu'il faut lire** (console, ligne `[4.2]`)\n- `résolu` : le nom a au moins une adresse A. Comparer à l'IP principale : **même IP** que le domaine = même hébergement ; **autre IP** = autre hébergeur ou autre service, à rapprocher du dossier 3.\n- `sans A` : le nom existe mais n'a pas d'adresse IPv4 (par exemple seulement un CNAME mort).\n- `inexistant` : NXDOMAIN, le nom était dans un certificat mais n'existe plus dans le DNS (service retiré).\n\n**Constat de couverture** : le sujet demande au moins 5 sous-domaines résolus. Si le domaine en compte moins dans crt.sh, la requête résout tous ceux qui existent et l'écrit : c'est une **limite à signaler** (et à signaler à l'enseignant), pas un échec du script.\n\n**Si la file est vide** : le script résout le domaine lui-même (`sd_vide` = oui) pour que la requête ne soit pas vide ; ce résultat ne compte pas comme sous-domaine.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5 – InternetDB",
+      "description": {
+        "content": "**Dossier 5 – InternetDB (ports, logiciels et vulnérabilités connus d'une IP).** InternetDB (Shodan) publie, pour une adresse IP, ce que des scanners publics ont observé : ports ouverts, noms inverses, logiciels (CPE), étiquettes et CVE déduites des bannières. **Nous ne scannons rien nous-mêmes** : on lit une base déjà publique, à partir de l'IP trouvée en 1.1.\n\n**Usage** : service gratuit, **non commercial**. Aucune clé n'est nécessaire, aucune n'est dans cette collection. Les données sont mises à jour environ **une fois par semaine** et la réponse ne porte pas de date : la date de collecte est celle du journal.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "5.1 – Ports, logiciels et CVE connus de l'IP (InternetDB)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "pm.test('variable ip renseignée (requête 1.1 rejouée avant)', function () { pm.expect(pm.collectionVariables.get('ip') || '').to.match(/^\\d+\\.\\d+\\.\\d+\\.\\d+$/); });",
+                  "pm.test('HTTP 200 ou 404 (404 = IP inconnue d\\'InternetDB : c\\'est un résultat, pas une erreur)', function () { pm.expect([200, 404]).to.include(pm.response.code); });",
+                  "const connue = pm.response.code === 200;",
+                  "const ports = connue ? (j.ports || []) : [];",
+                  "const cpes = connue ? (j.cpes || []) : [];",
+                  "const tags = connue ? (j.tags || []) : [];",
+                  "const noms = connue ? (j.hostnames || []) : [];",
+                  "const vulns = connue ? (j.vulns || []) : [];",
+                  "pm.collectionVariables.set('idb_statut', connue ? 'connue' : 'inconnue');",
+                  "pm.collectionVariables.set('idb_ports', ports.join(','));",
+                  "pm.collectionVariables.set('idb_cpes', cpes.join(','));",
+                  "pm.collectionVariables.set('idb_tags', tags.join(','));",
+                  "pm.collectionVariables.set('idb_hostnames', noms.join(','));",
+                  "pm.collectionVariables.set('idb_vulns', vulns.join(','));",
+                  "if (connue) {",
+                  "  console.log('[5.1] ' + pm.collectionVariables.get('ip') + ' : connue | ports : ' + (ports.join(', ') || 'aucun') + ' | CPE : ' + cpes.length + ' | étiquettes : ' + (tags.join(', ') || 'aucune') + ' | noms inverses : ' + noms.length + ' | CVE : ' + vulns.length);",
+                  "  console.log('[5.1] ' + (vulns.length ? 'CVE remontées par InternetDB (10 retenues au plus au dossier 6) : ' + vulns.slice(0, 10).join(', ') : 'aucune CVE remontée : le dossier 6 utilisera le lot de secours de l\\'enseignant'));",
+                  "} else {",
+                  "  console.log('[5.1] ' + pm.collectionVariables.get('ip') + ' : inconnue d\\'InternetDB (404) : aucun port, aucun logiciel, aucune CVE observés. Le dossier 6 utilisera le lot de secours de l\\'enseignant.');",
+                  "}",
+                  "console.log('[LIVRABLE-IDB] ' + pm.collectionVariables.get('ip') + ';' + (connue ? 'connue' : 'inconnue') + ';' + ports.join('/') + ';' + vulns.length + ';' + new Date().toISOString());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "https://internetdb.shodan.io/{{ip}}",
+              "protocol": "https",
+              "host": [
+                "internetdb",
+                "shodan",
+                "io"
+              ],
+              "path": [
+                "{{ip}}"
+              ],
+              "query": []
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : ce que Shodan sait de l'IP principale du domaine, sans qu'on la sonde.\n\n**Ce qu'il faut lire** : `ports` (services joignables depuis Internet), `cpes` (logiciels et versions identifiés), `tags` (par exemple `cdn`, `cloud`, `eol-os`), `hostnames` (noms inverses de l'IP) et `vulns` (CVE rapprochées des versions vues).\n\n**Le 404 est un résultat.** InternetDB répond `{\"detail\":\"No information available\"}` quand l'IP n'a jamais été vue : cela veut dire « inconnue », pas « sans risque » et pas « erreur ». Il faut le noter tel quel dans la fiche (couverture limitée), et le dossier 6 bascule alors sur le lot de CVE de secours de l'enseignant.\n\n**Limites à garder en tête**\n- **IP partagée** : sur un hébergeur mutualisé (voir le dossier 3), les ports et CVE de l'IP peuvent concerner un autre client.\n- **CVE déduites, pas vérifiées** : InternetDB rapproche une version vue d'une liste de CVE, sans tester l'exploitabilité. Ce sont des **pistes**, pas des preuves.\n- **Fraîcheur** : mise à jour hebdomadaire, sans date dans la réponse.\n- **Une seule IP** : seules les adresses trouvées en 1.1 sont interrogées, pas les sous-domaines du dossier 4.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "6 – Vulnérabilités (NVD, EPSS, KEV)",
+      "description": {
+        "content": "**Dossier 6 – Vulnérabilités : NVD, EPSS, CISA KEV.** Pour au plus **10 CVE**, on relève trois choses auprès de trois sources différentes, puis on applique une règle de priorité écrite.\n\n| Source | Ce qu'elle dit | Nature |\n|---|---|---|\n| NVD (NIST) | Description et **CVSS** : gravité technique théorique | Évaluation |\n| FIRST EPSS | **Probabilité** d'exploitation dans les 30 prochains jours et son **percentile** | Statistique, mise à jour chaque jour |\n| CISA KEV | La CVE est-elle **déjà exploitée** dans la nature ? | Fait constaté |\n\n**D'où viennent les CVE.** Si InternetDB (dossier 5) remonte des CVE pour l'IP, on prend les 10 premières. **Sinon, on utilise le lot A fourni par l'enseignant** (10 CVE). Ces CVE sont des **cas d'étude fournis pour l'exercice** : leur présence dans le lot ne permet **aucune conclusion sur le domaine étudié**. La variable `cve_origine` garde ce choix, et la fiche doit le dire.\n\n**Règle de priorité (écrite, à justifier dans la fiche)**\n- **P1** : la CVE est dans KEV **ou** EPSS > 0,5. Justification : KEV prouve une exploitation réelle ; un EPSS supérieur à 0,5 signifie qu'une exploitation est plus probable qu'improbable dans le mois.\n- **P2** : sinon, CVSS ≥ 7,0 (gravité élevée ou critique). La gravité théorique est forte mais aucune exploitation n'est observée ni probable.\n- **P3** : tout le reste.\n- À priorité égale, on classe par EPSS décroissant.\n\n**Limites de la règle** : elle ignore le contexte (la machine est-elle exposée ? la version est-elle présente ?), car on ne sait rien de l'organisation analysée ; le CVSS dépend de la version de notation disponible (3.1 d'abord) ; une CVE récente peut ne pas encore avoir de score NVD ni EPSS (alors « non évalué »).\n\n**Délais** : la NVD impose au moins 6 secondes entre deux appels sans clé d'API ; le script commun attend 6,5 secondes, donc **10 CVE prennent environ une minute**. Aucune clé d'API n'est utilisée.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "6.1 – Catalogue CISA KEV (téléchargement unique) et choix des CVE",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Choix des CVE : celles d'InternetDB s'il y en a, sinon le lot A fourni par l'enseignant (cas d'étude, 10 CVE).",
+                  "const LOT_A = [\"CVE-2021-44228\", \"CVE-2014-0160\", \"CVE-2023-34362\", \"CVE-2021-41773\", \"CVE-2022-22965\", \"CVE-2024-3094\", \"CVE-2023-38545\", \"CVE-2023-0464\", \"CVE-2023-48795\", \"CVE-2024-6387\"];",
+                  "const reCve = /^CVE-\\d{4}-\\d{4,}$/;",
+                  "const idb = String(pm.collectionVariables.get('idb_vulns') || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return reCve.test(s); });",
+                  "const liste = idb.length ? idb.slice(0, 10) : LOT_A;",
+                  "pm.collectionVariables.set('cves', liste.join(','));",
+                  "pm.collectionVariables.set('cve_origine', idb.length ? 'InternetDB (CVE observées pour l\\'IP du domaine)' : 'lot A fourni par l\\'enseignant (cas d\\'étude : aucune conclusion sur le domaine)');",
+                  "pm.collectionVariables.set('cve_file', JSON.stringify(liste));",
+                  "pm.collectionVariables.set('nvd_resultats', '{}');",
+                  "console.log('[6.1] origine des CVE : ' + pm.collectionVariables.get('cve_origine') + ' | ' + liste.length + ' CVE');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const liste = String(pm.collectionVariables.get('cves') || '').split(',').filter(Boolean);",
+                  "const vuln = j.vulnerabilities || [];",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('catalogue KEV lisible (plus de 1000 entrées)', function () { pm.expect(vuln.length).to.be.above(1000); });",
+                  "pm.test('au plus 10 CVE retenues', function () { pm.expect(liste.length).to.be.within(1, 10); });",
+                  "const hits = {};",
+                  "vuln.forEach(function (v) {",
+                  "  if (liste.indexOf(v.cveID) >= 0) {",
+                  "    hits[v.cveID] = { ajout: v.dateAdded, echeance: v.dueDate, rancongiciel: v.knownRansomwareCampaignUse, editeur: v.vendorProject, produit: v.product };",
+                  "  }",
+                  "});",
+                  "pm.collectionVariables.set('kev_resultats', JSON.stringify(hits));",
+                  "pm.collectionVariables.set('kev_version', String(j.catalogVersion || ''));",
+                  "pm.collectionVariables.set('kev_date', String(j.dateReleased || ''));",
+                  "console.log('[6.1] catalogue KEV version ' + j.catalogVersion + ' (' + vuln.length + ' entrées) | CVE retenues présentes dans KEV : ' + Object.keys(hits).length + ' sur ' + liste.length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+              "protocol": "https",
+              "host": [
+                "www",
+                "cisa",
+                "gov"
+              ],
+              "path": [
+                "sites",
+                "default",
+                "files",
+                "feeds",
+                "known_exploited_vulnerabilities.json"
+              ],
+              "query": []
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : le catalogue complet des vulnérabilités **connues pour être exploitées** (KEV), téléchargé **une seule fois** (environ 2 Mo). La présence d'une CVE dans ce catalogue est un fait, pas une probabilité.\n\n**Ce que fait le script**\n- *Avant l'appel* (pré-requête) : il **choisit les 10 CVE** à analyser : celles d'InternetDB (variable `idb_vulns`) s'il y en a, sinon le lot A de l'enseignant. L'origine est gardée dans `cve_origine`.\n- *Après l'appel* : il ne garde du catalogue que les entrées des CVE retenues (`kev_resultats`) : date d'ajout, échéance de correction imposée aux agences fédérales américaines, usage connu par des rançongiciels.\n\n**Ce qu'il faut lire** : une CVE présente dans KEV est **déjà exploitée en conditions réelles** ; la date d'ajout donne un repère temporel. Le catalogue est américain : une CVE absente de KEV n'est pas forcément inexploitée.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "6.2 – Description et score CVSS de chaque CVE (NVD)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Sort la prochaine CVE de la file (posée par 6.1).",
+                  "let file = [];",
+                  "try { file = JSON.parse(pm.collectionVariables.get('cve_file') || '[]'); } catch (e) { file = []; }",
+                  "pm.collectionVariables.set('cve_courante', file.shift() || '');",
+                  "pm.collectionVariables.set('cve_file', JSON.stringify(file));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const cve = pm.collectionVariables.get('cve_courante');",
+                  "const v = ((j.vulnerabilities || [])[0] || {}).cve || {};",
+                  "pm.test(cve + ' : HTTP 200 (403, 429 ou 503 : NVD limite ou indisponible, rejouer plus tard)', function () { pm.response.to.have.status(200); });",
+                  "pm.test(cve + ' : trouvée dans la NVD', function () { pm.expect(v.id).to.eql(cve); });",
+                  "function cvss(m) {",
+                  "  const familles = ['cvssMetricV31', 'cvssMetricV30', 'cvssMetricV40', 'cvssMetricV2'];",
+                  "  for (let i = 0; i < familles.length; i++) {",
+                  "    const l = (m || {})[familles[i]];",
+                  "    if (l && l.length) {",
+                  "      const p = l.filter(function (x) { return x.type === 'Primary'; })[0] || l[0];",
+                  "      return { score: p.cvssData.baseScore, severite: p.cvssData.baseSeverity || p.baseSeverity || '', version: p.cvssData.version || familles[i].replace('cvssMetric', '') };",
+                  "    }",
+                  "  }",
+                  "  return { score: null, severite: '', version: '' };",
+                  "}",
+                  "const c = cvss(v.metrics);",
+                  "const en = (v.descriptions || []).filter(function (d) { return d.lang === 'en'; })[0];",
+                  "let res = {};",
+                  "try { res = JSON.parse(pm.collectionVariables.get('nvd_resultats') || '{}'); } catch (e) { res = {}; }",
+                  "res[cve] = { cvss: c.score, severite: c.severite, version: c.version, publie: v.published || '', modifie: v.lastModified || '', statut: v.vulnStatus || '', description: en ? String(en.value).slice(0, 200) : '' };",
+                  "pm.collectionVariables.set('nvd_resultats', JSON.stringify(res));",
+                  "console.log('[6.2] ' + cve + ' : CVSS ' + (c.score === null ? 'non évalué' : c.score + ' (' + c.severite + ', v' + c.version + ')') + ' | publiée ' + String(v.published || '-').slice(0, 10) + ' | statut NVD : ' + (v.vulnStatus || '-'));",
+                  "let reste = [];",
+                  "try { reste = JSON.parse(pm.collectionVariables.get('cve_file') || '[]'); } catch (e) { reste = []; }",
+                  "if (reste.length) { postman.setNextRequest(pm.info.requestName); }",
+                  "else { console.log('[6.2] BILAN : ' + Object.keys(res).length + ' CVE interrogées dans la NVD, une par une, avec 6,5 s entre deux appels'); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={{cve_courante}}",
+              "protocol": "https",
+              "host": [
+                "services",
+                "nvd",
+                "nist",
+                "gov"
+              ],
+              "path": [
+                "rest",
+                "json",
+                "cves",
+                "2.0"
+              ],
+              "query": [
+                {
+                  "key": "cveId",
+                  "value": "{{cve_courante}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : pour **une** CVE, sa description officielle et son score de gravité **CVSS** (de 0 à 10) dans la base nationale américaine des vulnérabilités.\n\n**Comment ça boucle** : comme en 4.2, la requête se rejoue une fois par CVE de la file. Le script commun attend **6,5 secondes** entre deux appels à la NVD (le sujet impose 6 secondes au moins).\n\n**Ce qu'il faut lire** : le score CVSS (version 3.1 en priorité, puis 3.0, 4.0, 2.0) et sa sévérité (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`). **Le CVSS mesure la gravité technique théorique, pas le risque réel** : c'est pour cela qu'on lui ajoute EPSS et KEV.\n\n**Cas à noter**\n- **403, 429, 503** : la NVD limite les appels ou est indisponible. Rejouer plus tard ; ne jamais réduire le délai.\n- **Pas de score** : une CVE récente peut être « en attente d'analyse » : elle sera notée « non évaluée ».\n- Seul un extrait de 200 caractères de la description est conservé dans les variables.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "6.3 – Probabilité d'exploitation EPSS (un seul appel groupé) et priorisation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "const liste = String(pm.collectionVariables.get('cves') || '').split(',').filter(Boolean);",
+                  "const scores = j.data || [];",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('un seul appel groupé a renvoyé des scores', function () { pm.expect(scores.length).to.be.above(0); });",
+                  "let nvd = {}, kev = {};",
+                  "try { nvd = JSON.parse(pm.collectionVariables.get('nvd_resultats') || '{}'); } catch (e) { nvd = {}; }",
+                  "try { kev = JSON.parse(pm.collectionVariables.get('kev_resultats') || '{}'); } catch (e) { kev = {}; }",
+                  "const epss = {};",
+                  "scores.forEach(function (d) { epss[d.cve] = { epss: Number(d.epss), percentile: Number(d.percentile), date: d.date }; });",
+                  "// Règle de priorité du groupe : P1 si KEV ou EPSS > 0,5 ; P2 si CVSS >= 7 ; P3 sinon.",
+                  "const SEUIL_EPSS = 0.5, SEUIL_CVSS = 7.0;",
+                  "const lignes = liste.map(function (cve) {",
+                  "  const n = nvd[cve] || {}, e = epss[cve] || {}, k = kev[cve];",
+                  "  let p = 'P3';",
+                  "  if (k || (typeof e.epss === 'number' && e.epss > SEUIL_EPSS)) { p = 'P1'; }",
+                  "  else if (typeof n.cvss === 'number' && n.cvss >= SEUIL_CVSS) { p = 'P2'; }",
+                  "  return { cve: cve, cvss: (typeof n.cvss === 'number' ? n.cvss : null), severite: n.severite || '', epss: (typeof e.epss === 'number' ? e.epss : null), percentile: (typeof e.percentile === 'number' ? e.percentile : null), kev: !!k, ajout_kev: k ? k.ajout : '', priorite: p, date_epss: e.date || '', publiee: n.publie || '' };",
+                  "}).sort(function (a, b) { return (a.priorite < b.priorite ? -1 : (a.priorite > b.priorite ? 1 : ((b.epss || 0) - (a.epss || 0)))); });",
+                  "pm.test('toutes les CVE retenues ont une priorité', function () { pm.expect(lignes.filter(function (l) { return l.priorite; }).length).to.eql(liste.length); });",
+                  "pm.collectionVariables.set('cve_table', JSON.stringify(lignes));",
+                  "pm.collectionVariables.set('epss_date', scores[0] ? String(scores[0].date) : '');",
+                  "const dateNvd = new Date().toISOString();",
+                  "lignes.forEach(function (l) {",
+                  "  console.log('[6.3] ' + l.priorite + ' | ' + l.cve + ' | CVSS ' + (l.cvss === null ? 'non évalué' : l.cvss + ' ' + l.severite) + ' | EPSS ' + (l.epss === null ? 'absent' : l.epss.toFixed(4) + ' (percentile ' + l.percentile.toFixed(4) + ')') + ' | KEV ' + (l.kev ? 'oui (ajout ' + l.ajout_kev + ')' : 'non'));",
+                  "  console.log('[LIVRABLE-CVE] ' + [l.cve, l.cvss === null ? '' : l.cvss, l.severite, l.epss === null ? '' : l.epss, l.percentile === null ? '' : l.percentile, l.kev ? 'oui' : 'non', l.priorite, l.publiee.slice(0, 10), l.date_epss, dateNvd].join(';'));",
+                  "});",
+                  "const nb = function (p) { return lignes.filter(function (l) { return l.priorite === p; }).length; };",
+                  "console.log('[6.3] BILAN : P1 = ' + nb('P1') + ' | P2 = ' + nb('P2') + ' | P3 = ' + nb('P3') + ' | origine : ' + pm.collectionVariables.get('cve_origine') + ' | scores EPSS du ' + (scores[0] ? scores[0].date : '-') + ' | catalogue KEV ' + pm.collectionVariables.get('kev_version'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "https://api.first.org/data/v1/epss?cve={{cves}}",
+              "protocol": "https",
+              "host": [
+                "api",
+                "first",
+                "org"
+              ],
+              "path": [
+                "data",
+                "v1",
+                "epss"
+              ],
+              "query": [
+                {
+                  "key": "cve",
+                  "value": "{{cves}}"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : pour **toutes** les CVE retenues en **un seul appel** (liste séparée par des virgules, variable `cves`), le score EPSS (probabilité d'exploitation dans les 30 jours, de 0 à 1) et son **percentile** (la CVE est plus probablement exploitée que X % de toutes les CVE).\n\n**Ce que fait le script ensuite** : il assemble, pour chaque CVE, le CVSS (6.2), la présence dans KEV (6.1) et l'EPSS, applique la **règle de priorité** décrite dans l'introduction du dossier (P1, P2 ou P3), trie le tableau et l'écrit dans la console. Le tableau final est aussi conservé dans la variable `cve_table`.\n\n**Ce qu'il faut lire** : un EPSS de 0,02 veut dire 2 % de chances d'exploitation ; son **percentile** est souvent plus parlant. EPSS est recalculé chaque jour : la date des scores est donnée dans la réponse et dans le journal.\n\n**Cas à noter** : une CVE trop récente n'a pas encore de score EPSS (« absent »). EPSS est une **statistique**, pas une certitude : une CVE à EPSS bas peut être exploitée ; c'est pourquoi KEV passe avant lui dans la règle.",
               "type": "text/markdown"
             }
           },

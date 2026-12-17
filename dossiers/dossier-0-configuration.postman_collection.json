@@ -24,7 +24,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const vars = [\"ip\", \"ips_a\", \"ipv6\", \"mx_hosts\", \"ns_hosts\", \"txt_count\", \"spf\", \"dmarc_politique\", \"ip_google\", \"ecart_resolveurs\", \"sous_domaine\", \"journal\", \"rdap_registrar\", \"rdap_creation\", \"rdap_expiration\", \"rdap_jours_expiration\", \"rdap_dnssec\", \"rdap_ns\", \"rdap_alertes\", \"cidr\", \"asn\", \"as_holder\", \"as_nombre\", \"as_type\", \"abuse_present\", \"rpki_statut\"];",
+                  "const vars = [\"ip\", \"ips_a\", \"ipv6\", \"mx_hosts\", \"ns_hosts\", \"txt_count\", \"spf\", \"dmarc_politique\", \"ip_google\", \"ecart_resolveurs\", \"sous_domaine\", \"journal\", \"rdap_registrar\", \"rdap_creation\", \"rdap_expiration\", \"rdap_jours_expiration\", \"rdap_dnssec\", \"rdap_ns\", \"rdap_alertes\", \"cidr\", \"asn\", \"as_holder\", \"as_nombre\", \"as_type\", \"abuse_present\", \"rpki_statut\", \"crt_essais\", \"crt_ok\", \"crt_entrees\", \"crt_certificats\", \"crt_valides\", \"crt_emetteurs\", \"sous_domaines\", \"sd_file\", \"sd_resultats\", \"sd_vide\", \"idb_statut\", \"idb_ports\", \"idb_cpes\", \"idb_tags\", \"idb_hostnames\", \"idb_vulns\", \"cves\", \"cve_origine\", \"cve_file\", \"cve_courante\", \"nvd_resultats\", \"kev_resultats\", \"kev_version\", \"kev_date\", \"epss_date\", \"cve_table\"];",
                   "vars.forEach(function (v) { pm.collectionVariables.unset(v); });",
                   "console.log('[remise à zéro] ' + vars.join(', '));"
                 ]

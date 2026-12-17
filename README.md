@@ -27,10 +27,14 @@ dossiers/                          Un fichier par dossier, pour la relecture et 
   dossier-1-dns.postman_collection.json
   dossier-2-rdap.postman_collection.json
   dossier-3-ripestat.postman_collection.json
+  dossier-4-crtsh.postman_collection.json
+  dossier-5-internetdb.postman_collection.json
+  dossier-6-vulnerabilites.postman_collection.json
 environnements/
   radar-anssi.gouv.fr.postman_environment.json   Environnement d'exemple (aucun secret)
 rejeu/
   rejeu-newman.sh                  Rejeu en ligne de commande avec Newman
+  extraire-livrables.py            Extrait les listes de sous-domaines et de CVE (avec dates) du journal
 .gitignore / .gitattributes        Rapports et secrets exclus, fins de ligne normalisées
 ```
 
@@ -43,6 +47,8 @@ Le fichier `radar.postman_collection.json` est celui à importer. Les fichiers d
 3. Choisir l'environnement **« Radar – anssi.gouv.fr »** en haut à droite.
 4. Ouvrir la collection → **Run** (Collection Runner), exécuter **dans l'ordre**, sans réordonner. Aucun délai n'est à régler dans le Runner : la collection attend toute seule.
 5. Lire les résultats dans l'onglet *Test Results* et dans la console Postman (lignes `[collecte] …`).
+
+Un rejeu complet dure environ **deux minutes** : le délai de 6,5 s entre deux appels à la NVD (une CVE par appel) en fait l'essentiel. crt.sh peut répondre en 20 à 30 secondes : dans Postman, régler **Settings → General → Request timeout** sur 120000 ms (Newman le fait déjà).
 
 ### Rejouer sur un autre domaine
 
@@ -61,9 +67,9 @@ La collection est organisée en dossiers numérotés, à rejouer de haut en bas 
 | 1 – DNS | A, AAAA, MX, NS, TXT, SPF, DMARC, comparaison Cloudflare / Google | Cloudflare DoH, Google DNS | Fait |
 | 2 – RDAP | Bureau d'enregistrement, dates, statuts, DNSSEC, cohérence avec les NS du DNS, alertes d'expiration | rdap.org | Fait |
 | 3 – RIPEstat | Préfixe, AS, nature de l'hébergeur, contact d'abus (non republié), validation RPKI | RIPEstat | Fait |
-| 4 – crt.sh | Certificats, sous-domaines (≥ 5 résolus en DoH) | crt.sh | À venir |
-| 5 – InternetDB | Ports et vulnérabilités connus d'une IP (le 404 est un résultat) | InternetDB | À venir |
-| 6 – Vulnérabilités | CVE (10 maximum), EPSS, CISA KEV, règle de priorité P1/P2/P3 | NVD, FIRST EPSS, CISA | À venir |
+| 4 – crt.sh | Certificats (valides, émetteurs, dates), noms de machines, résolution DNS d'un échantillon de sous-domaines (20 au plus, arrêt à 8 résolus) | crt.sh, Cloudflare DoH | Fait |
+| 5 – InternetDB | Ports, logiciels et CVE connus de l'IP (le 404 est un résultat) | InternetDB | Fait |
+| 6 – Vulnérabilités | 10 CVE au plus (InternetDB, sinon lot A de l'enseignant), CVSS, EPSS groupé, CISA KEV, règle de priorité P1/P2/P3 | NVD, FIRST EPSS, CISA | Fait |
 
 Ce README sera mis à jour à chaque dossier ajouté.
 
@@ -80,6 +86,8 @@ Les dossiers 2 et 3 ne lisent jamais les contacts personnels des registres : seu
 | `ip` | IP principale du domaine | Posée par la requête 1.1 |
 | `sous_domaine` | Sous-domaine en cours de résolution | Posée par le dossier 4 |
 | `cidr`, `asn`, `as_holder`, `as_type` | Préfixe annoncé, AS annonceur, son détenteur et sa nature probable | Posées par le dossier 3 |
+| `sous_domaine`, `sd_file` | Sous-domaine en cours de résolution, file des suivants | Posées par le dossier 4 |
+| `cves`, `cve_courante`, `cve_origine` | CVE retenues, CVE en cours d'analyse, origine du choix | Posées par le dossier 6 |
 | `journal` | Journal de collecte (requête, source, code HTTP, date) | Script de la collection |
 
 Les autres variables (MX/NS/TXT, SPF, DMARC, données RDAP, RIPEstat, etc.) sont posées automatiquement par les requêtes et **effacées par la requête 0.1** au début de chaque rejeu. Aucune valeur n'est recopiée à la main.
@@ -123,7 +131,7 @@ Prérequis : Node.js et `npm install -g newman@6.2.3`.
 bash rejeu/rejeu-newman.sh anssi.gouv.fr
 ```
 
-Le script vérifie le format du domaine, lance la collection et écrit un rapport JSON daté dans `rapports/` (dossier ignoré par Git). Un environnement différent peut être passé en second argument.
+Le script vérifie le format du domaine, lance la collection et écrit un rapport JSON et le journal de la console, datés, dans `rapports/` (dossier ignoré par Git). Il extrait ensuite, dans `livrables/<domaine>_<date>/`, les listes à rendre : noms vus dans les certificats, sous-domaines résolus, état InternetDB et CVE avec leurs priorités et dates de collecte. Un environnement différent peut être passé en second argument.
 
 ## Usage responsable
 
