@@ -32,10 +32,15 @@ dossiers/                          Un fichier par dossier, pour la relecture et 
   dossier-6-vulnerabilites.postman_collection.json
 environnements/
   radar-anssi.gouv.fr.postman_environment.json   Environnement d'exemple (aucun secret)
-fiche/
+livrables/                         Ce que le sujet demande de remettre (voir livrables/LISEZ-MOI.md)
   fiche-exposition-anssi.gouv.fr.pdf             Fiche d'exposition (6 pages)
+  anssi.gouv.fr_2026-12-17_1342/                 Listes CSV : sous-domaines, certificats, CVE (avec dates de collecte), InternetDB
+  LISEZ-MOI.md
 docs/
   fiabilite-sources.md             Tableau de fiabilité des sources (six critères), même contenu que la fiche
+  test-postman.md                  Tester la collection dans Postman, pas à pas
+  guide-requetes.md                Explication de toutes les requêtes (préparation de la soutenance)
+  plan-soutenance.md               Plan de la soutenance de 15 minutes et répartition
 openapi/
   radar.openapi.yaml               Contrat OpenAPI 3 de l'API Radar (module choisi)
   securite.md                      Lecture OWASP API Security Top 10 du contrat
@@ -130,8 +135,8 @@ Pour la regénérer : Postman → **Import** → `openapi/radar.openapi.yaml` �
 ## Livrables
 
 - `radar.postman_collection.json` (v2.1) et l'environnement d'exemple sans secret ;
-- listes des sous-domaines et des CVE, avec leurs dates de collecte ;
-- fiche d'exposition en PDF (4 à 6 pages, `fiche/`) : synthèse, cartographie, certificats et sous-domaines, services et vulnérabilités, tableau de fiabilité sur les six critères du cours (éditeur, fraîcheur, méthode, couverture, cohérence, conditions d'usage), limites et recommandations ;
+- listes des sous-domaines et des CVE, avec leurs dates de collecte (`livrables/anssi.gouv.fr_2026-12-17_1342/`) ;
+- fiche d'exposition en PDF (6 pages, `livrables/`) : synthèse, cartographie, certificats et sous-domaines, services et vulnérabilités, tableau de fiabilité sur les six critères du cours (éditeur, fraîcheur, méthode, couverture, cohérence, conditions d'usage), limites et recommandations ;
 - spécification OpenAPI 3 (`openapi/`) ;
 - ce README.
 
