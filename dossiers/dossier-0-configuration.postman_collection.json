@@ -1,0 +1,169 @@
+{
+  "info": {
+    "_postman_id": "a7e7aff1-43ef-58b2-814e-9089201f2956",
+    "name": "Radar – dossier 0 (configuration)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": {
+      "content": "Fiche d'exposition d'un domaine par reconnaissance **passive** (projet Radar, M1 SI & SRC, RootIT Lab).\n\n- Une seule variable a changer pour un autre domaine : `domaine` (dans l'environnement).\n- A rejouer **dans l'ordre**, sans rafale : un script commun impose le délai minimum entre deux appels à une même source et ajoute le User-Agent du groupe.\n- Chaque appel est journalisé (requête, source, code HTTP, date) dans la console et dans la variable `journal`.\n- Aucune requête n'est envoyée aux systèmes du domaine étudié : uniquement des sources publiques tierces (résolveurs DNS par HTTPS, RDAP, RIPEstat, crt.sh, InternetDB, NVD, EPSS, CISA).\n- Aucun secret dans cette collection.",
+      "type": "text/markdown"
+    }
+  },
+  "item": [
+    {
+      "name": "0 – Configuration",
+      "description": {
+        "content": "Variables de collection (valeurs par défaut) :\n\n| Variable | Role |\n|---|---|\n| `domaine` | Domaine étudié. Fourni par l'environnement (un environnement par domaine). Seule valeur à changer pour un autre domaine. |\n| `sourceapp` | Identifiant de l'application, exige par RIPEstat (parametre sourceapp). |\n| `user_agent` | User-Agent explicite du groupe, ajoute a chaque requête. |\n| `delais_ms` | Délai minimum entre deux appels à une même source, en ms (JSON). NVD >= 6 s et crt.sh >= 5 s sont imposés par le sujet : on garde une marge. |\n| `ip` | IP principale du domaine. Renseignée par la requête 1.1 (Set as variable via script). |\n| `sous_domaine` | Sous-domaine en cours de résolution (dossier 4). |\n\nL'environnement ne contient que `domaine`. Les autres variables (`ip`, `spf`, ...) sont écrites par les requêtes : ne pas les saisir à la main.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "0.1 – Contrôle de la configuration et remise à zéro",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const vars = [\"ip\", \"ips_a\", \"ipv6\", \"mx_hosts\", \"ns_hosts\", \"txt_count\", \"spf\", \"dmarc_politique\", \"ip_google\", \"ecart_resolveurs\", \"sous_domaine\", \"journal\"];",
+                  "vars.forEach(function (v) { pm.collectionVariables.unset(v); });",
+                  "console.log('[remise à zéro] ' + vars.join(', '));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = (function () { try { return pm.response.json(); } catch (e) { return {}; } })();",
+                  "const domaine = pm.variables.get('domaine') || '';",
+                  "pm.test('domaine renseigné (sélectionner l\\'environnement du domaine étudié)', function () { pm.expect(domaine).to.not.eql(''); });",
+                  "pm.test('domaine : format valide, en minuscules, sans protocole ni chemin', function () {",
+                  "  pm.expect(domaine).to.match(/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$/);",
+                  "});",
+                  "pm.test('sourceapp renseigné', function () { pm.expect(pm.variables.get('sourceapp') || '').to.not.eql(''); });",
+                  "pm.test('User-Agent explicite du groupe', function () {",
+                  "  var ua = pm.variables.get('user_agent') || '';",
+                  "  pm.expect(ua).to.match(/^radar-/);",
+                  "});",
+                  "pm.test('HTTP 200 du résolveur', function () { pm.response.to.have.status(200); });",
+                  "pm.test('le domaine existe (Status DNS 0 = NOERROR)', function () { pm.expect(j.Status).to.eql(0); });",
+                  "console.log('[config] domaine=' + domaine + ' | sourceapp=' + pm.variables.get('sourceapp') + ' | user_agent=' + pm.variables.get('user_agent'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name={{domaine}}&type=SOA",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "SOA"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : vérifier que la configuration est complete avant toute collecte, et remettre à zéro les variables écrites par un rejeu précédent (`ip`, `spf`, ...). Elle interroge le résolveur Cloudflare sur le SOA du domaine : c'est une simple résolution DNS, autorisee, qui confirme que le domaine existe.\n\n**Ce qu'il faut lire** : les tests. Tous au vert = on peut continuer. `domaine renseigné` rouge : l'environnement n'est pas selectionne. `Status DNS` différent de 0 : le domaine n'existe pas (3 = NXDOMAIN) ou le résolveur a échoue (2 = SERVFAIL).\n\n**À noter** : le journal de collecte est vide après cette requête, sauf elle-meme.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : User-Agent du groupe et respect des delais, source par source.",
+          "const hote = pm.request.url.getHost();",
+          "const ua = pm.variables.get('user_agent');",
+          "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
+          "let delais = {};",
+          "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['défaut'] || 0));",
+          "const cle = '_dernier_appel_' + hote;",
+          "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
+          "const attente = Math.max(0, dernier + delai - Date.now());",
+          "if (attente > 0) {",
+          "  console.log('[délai] ' + hote + ' : attente de ' + attente + ' ms (minimum ' + delai + ' ms entre deux appels)');",
+          "  setTimeout(function () {}, attente);",
+          "}",
+          "pm.collectionVariables.set(cle, String(Date.now() + attente));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : journal de collecte (requete, source, code HTTP, date) pour chaque appel.",
+          "const hote = pm.request.url.getHost();",
+          "pm.collectionVariables.set('_dernier_appel_' + hote, String(Date.now()));",
+          "const entree = { requete: pm.info.requestName, source: hote, http: pm.response.code, date: new Date().toISOString() };",
+          "let journal = [];",
+          "try { journal = JSON.parse(pm.collectionVariables.get('journal') || '[]'); } catch (e) { journal = []; }",
+          "journal.push(entree);",
+          "pm.collectionVariables.set('journal', JSON.stringify(journal));",
+          "console.log('[collecte] ' + entree.requete + ' | ' + entree.source + ' | HTTP ' + entree.http + ' | ' + entree.date);"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "domaine",
+      "value": "",
+      "description": "Domaine étudié. Fourni par l'environnement (un environnement par domaine). Seule valeur à changer pour un autre domaine."
+    },
+    {
+      "key": "sourceapp",
+      "value": "radar-groupe-anssi",
+      "description": "Identifiant de l'application, exige par RIPEstat (parametre sourceapp)."
+    },
+    {
+      "key": "user_agent",
+      "value": "radar-groupe-anssi/1.0",
+      "description": "User-Agent explicite du groupe, ajoute a chaque requête."
+    },
+    {
+      "key": "delais_ms",
+      "value": "{\"defaut\": 500, \"crt.sh\": 5500, \"services.nvd.nist.gov\": 6500}",
+      "description": "Délai minimum entre deux appels à une même source, en ms (JSON). NVD >= 6 s et crt.sh >= 5 s sont imposés par le sujet : on garde une marge."
+    },
+    {
+      "key": "ip",
+      "value": "",
+      "description": "IP principale du domaine. Renseignée par la requête 1.1 (Set as variable via script)."
+    },
+    {
+      "key": "sous_domaine",
+      "value": "",
+      "description": "Sous-domaine en cours de résolution (dossier 4)."
+    }
+  ]
+}
