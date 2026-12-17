@@ -1,0 +1,159 @@
+{
+  "info": {
+    "_postman_id": "0c257876-ae6f-50ff-8482-4345c1e9d1d1",
+    "name": "Radar – dossier 5 (InternetDB)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": {
+      "content": "Fiche d'exposition d'un domaine par reconnaissance **passive** (projet Radar, M1 SI & SRC, RootIT Lab).\n\n- Une seule variable a changer pour un autre domaine : `domaine` (dans l'environnement).\n- A rejouer **dans l'ordre**, sans rafale : un script commun impose le délai minimum entre deux appels à une même source et ajoute le User-Agent du groupe.\n- Chaque appel est journalisé (requête, source, code HTTP, date) dans la console et dans la variable `journal`.\n- Aucune requête n'est envoyée aux systèmes du domaine étudié : uniquement des sources publiques tierces (résolveurs DNS par HTTPS, RDAP, RIPEstat, crt.sh, InternetDB, NVD, EPSS, CISA).\n- Aucun secret dans cette collection.",
+      "type": "text/markdown"
+    }
+  },
+  "item": [
+    {
+      "name": "5 – InternetDB",
+      "description": {
+        "content": "**Dossier 5 – InternetDB (ports, logiciels et vulnérabilités connus d'une IP).** InternetDB (Shodan) publie, pour une adresse IP, ce que des scanners publics ont observé : ports ouverts, noms inverses, logiciels (CPE), étiquettes et CVE déduites des bannières. **Nous ne scannons rien nous-mêmes** : on lit une base déjà publique, à partir de l'IP trouvée en 1.1.\n\n**Usage** : service gratuit, **non commercial**. Aucune clé n'est nécessaire, aucune n'est dans cette collection. Les données sont mises à jour environ **une fois par semaine** et la réponse ne porte pas de date : la date de collecte est celle du journal.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "5.1 – Ports, logiciels et CVE connus de l'IP (InternetDB)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "const j = lire();",
+                  "pm.test('variable ip renseignée (requête 1.1 rejouée avant)', function () { pm.expect(pm.collectionVariables.get('ip') || '').to.match(/^\\d+\\.\\d+\\.\\d+\\.\\d+$/); });",
+                  "pm.test('HTTP 200 ou 404 (404 = IP inconnue d\\'InternetDB : c\\'est un résultat, pas une erreur)', function () { pm.expect([200, 404]).to.include(pm.response.code); });",
+                  "const connue = pm.response.code === 200;",
+                  "const ports = connue ? (j.ports || []) : [];",
+                  "const cpes = connue ? (j.cpes || []) : [];",
+                  "const tags = connue ? (j.tags || []) : [];",
+                  "const noms = connue ? (j.hostnames || []) : [];",
+                  "const vulns = connue ? (j.vulns || []) : [];",
+                  "pm.collectionVariables.set('idb_statut', connue ? 'connue' : 'inconnue');",
+                  "pm.collectionVariables.set('idb_ports', ports.join(','));",
+                  "pm.collectionVariables.set('idb_cpes', cpes.join(','));",
+                  "pm.collectionVariables.set('idb_tags', tags.join(','));",
+                  "pm.collectionVariables.set('idb_hostnames', noms.join(','));",
+                  "pm.collectionVariables.set('idb_vulns', vulns.join(','));",
+                  "if (connue) {",
+                  "  console.log('[5.1] ' + pm.collectionVariables.get('ip') + ' : connue | ports : ' + (ports.join(', ') || 'aucun') + ' | CPE : ' + cpes.length + ' | étiquettes : ' + (tags.join(', ') || 'aucune') + ' | noms inverses : ' + noms.length + ' | CVE : ' + vulns.length);",
+                  "  console.log('[5.1] ' + (vulns.length ? 'CVE remontées par InternetDB (10 retenues au plus au dossier 6) : ' + vulns.slice(0, 10).join(', ') : 'aucune CVE remontée : le dossier 6 utilisera le lot de secours de l\\'enseignant'));",
+                  "} else {",
+                  "  console.log('[5.1] ' + pm.collectionVariables.get('ip') + ' : inconnue d\\'InternetDB (404) : aucun port, aucun logiciel, aucune CVE observés. Le dossier 6 utilisera le lot de secours de l\\'enseignant.');",
+                  "}",
+                  "console.log('[LIVRABLE-IDB] ' + pm.collectionVariables.get('ip') + ';' + (connue ? 'connue' : 'inconnue') + ';' + ports.join('/') + ';' + vulns.length + ';' + new Date().toISOString());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "https://internetdb.shodan.io/{{ip}}",
+              "protocol": "https",
+              "host": [
+                "internetdb",
+                "shodan",
+                "io"
+              ],
+              "path": [
+                "{{ip}}"
+              ],
+              "query": []
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : ce que Shodan sait de l'IP principale du domaine, sans qu'on la sonde.\n\n**Ce qu'il faut lire** : `ports` (services joignables depuis Internet), `cpes` (logiciels et versions identifiés), `tags` (par exemple `cdn`, `cloud`, `eol-os`), `hostnames` (noms inverses de l'IP) et `vulns` (CVE rapprochées des versions vues).\n\n**Le 404 est un résultat.** InternetDB répond `{\"detail\":\"No information available\"}` quand l'IP n'a jamais été vue : cela veut dire « inconnue », pas « sans risque » et pas « erreur ». Il faut le noter tel quel dans la fiche (couverture limitée), et le dossier 6 bascule alors sur le lot de CVE de secours de l'enseignant.\n\n**Limites à garder en tête**\n- **IP partagée** : sur un hébergeur mutualisé (voir le dossier 3), les ports et CVE de l'IP peuvent concerner un autre client.\n- **CVE déduites, pas vérifiées** : InternetDB rapproche une version vue d'une liste de CVE, sans tester l'exploitabilité. Ce sont des **pistes**, pas des preuves.\n- **Fraîcheur** : mise à jour hebdomadaire, sans date dans la réponse.\n- **Une seule IP** : seules les adresses trouvées en 1.1 sont interrogées, pas les sous-domaines du dossier 4.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : User-Agent du groupe et respect des delais, source par source.",
+          "const hote = pm.request.url.getHost();",
+          "const ua = pm.variables.get('user_agent');",
+          "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
+          "let delais = {};",
+          "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['defaut'] || 0));",
+          "const cle = '_dernier_appel_' + hote;",
+          "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
+          "const attente = Math.max(0, dernier + delai - Date.now());",
+          "if (attente > 0) {",
+          "  console.log('[délai] ' + hote + ' : attente de ' + attente + ' ms (minimum ' + delai + ' ms entre deux appels)');",
+          "  setTimeout(function () {}, attente);",
+          "}",
+          "pm.collectionVariables.set(cle, String(Date.now() + attente));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : journal de collecte (requete, source, code HTTP, date) pour chaque appel.",
+          "const hote = pm.request.url.getHost();",
+          "pm.collectionVariables.set('_dernier_appel_' + hote, String(Date.now()));",
+          "const entree = { requete: pm.info.requestName, source: hote, http: pm.response.code, date: new Date().toISOString() };",
+          "let journal = [];",
+          "try { journal = JSON.parse(pm.collectionVariables.get('journal') || '[]'); } catch (e) { journal = []; }",
+          "journal.push(entree);",
+          "pm.collectionVariables.set('journal', JSON.stringify(journal));",
+          "console.log('[collecte] ' + entree.requete + ' | ' + entree.source + ' | HTTP ' + entree.http + ' | ' + entree.date);"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "domaine",
+      "value": "",
+      "description": "Domaine étudié. Fourni par l'environnement (un environnement par domaine). Seule valeur à changer pour un autre domaine."
+    },
+    {
+      "key": "sourceapp",
+      "value": "radar-groupe-anssi",
+      "description": "Identifiant de l'application, exigé par RIPEstat (paramètre sourceapp)."
+    },
+    {
+      "key": "user_agent",
+      "value": "radar-groupe-anssi/1.0",
+      "description": "User-Agent explicite du groupe, ajouté à chaque requête."
+    },
+    {
+      "key": "delais_ms",
+      "value": "{\"defaut\": 500, \"crt.sh\": 5500, \"services.nvd.nist.gov\": 6500}",
+      "description": "Délai minimum entre deux appels à une même source, en ms (JSON). NVD >= 6 s et crt.sh >= 5 s sont imposés par le sujet : on garde une marge."
+    },
+    {
+      "key": "ip",
+      "value": "",
+      "description": "IP principale du domaine. Renseignée par la requête 1.1 (Set as variable via script)."
+    },
+    {
+      "key": "sous_domaine",
+      "value": "",
+      "description": "Sous-domaine en cours de résolution (dossier 4)."
+    }
+  ]
+}

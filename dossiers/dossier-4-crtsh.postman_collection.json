@@ -1,0 +1,301 @@
+{
+  "info": {
+    "_postman_id": "ac7b43c7-689a-517b-9157-dd8fed16a64d",
+    "name": "Radar – dossier 4 (crt.sh)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": {
+      "content": "Fiche d'exposition d'un domaine par reconnaissance **passive** (projet Radar, M1 SI & SRC, RootIT Lab).\n\n- Une seule variable a changer pour un autre domaine : `domaine` (dans l'environnement).\n- A rejouer **dans l'ordre**, sans rafale : un script commun impose le délai minimum entre deux appels à une même source et ajoute le User-Agent du groupe.\n- Chaque appel est journalisé (requête, source, code HTTP, date) dans la console et dans la variable `journal`.\n- Aucune requête n'est envoyée aux systèmes du domaine étudié : uniquement des sources publiques tierces (résolveurs DNS par HTTPS, RDAP, RIPEstat, crt.sh, InternetDB, NVD, EPSS, CISA).\n- Aucun secret dans cette collection.",
+      "type": "text/markdown"
+    }
+  },
+  "item": [
+    {
+      "name": "4 – Certificats et sous-domaines (crt.sh)",
+      "description": {
+        "content": "**Dossier 4 – Certificats et sous-domaines (crt.sh).** Chaque certificat TLS émis par une autorité publique est inscrit dans des journaux publics (Certificate Transparency). `crt.sh` les interroge. On y lit les **noms** que l'organisation a mis dans ses certificats, donc une grande partie de ses sous-domaines, sans jamais interroger ses serveurs.\n\nDeux requêtes : 4.1 récupère les certificats du domaine ; 4.2 résout, par DNS par HTTPS, un échantillon de sous-domaines trouvés (une requête par sous-domaine, grâce à la variable `sous_domaine`).\n\n**Délai** : crt.sh impose au moins 5 secondes entre deux appels. Le script commun attend 5,5 secondes. crt.sh est **lent et parfois indisponible** (20 à 30 secondes de réponse, erreurs 502 ou 503) : le script retente jusqu'à deux fois ; si crt.sh ne répond toujours pas, rejouer plus tard est une réponse normale, et c'est un élément de fiabilité à noter dans la fiche.\n\n**Données personnelles** : un certificat peut contenir une adresse de courriel. Le script ne garde que les noms d'hôtes (valeurs ayant la forme d'un nom de domaine) et écarte tout le reste.",
+        "type": "text/markdown"
+      },
+      "item": [
+        {
+          "name": "4.1 – Certificats du domaine (crt.sh)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return null; } }",
+                  "const j = lire();",
+                  "const domaine = String(pm.variables.get('domaine') || '').toLowerCase();",
+                  "// crt.sh est souvent surchargé (502, 503) : jusqu'à 2 nouveaux essais, séparés par le délai imposé, avant de conclure.",
+                  "const essais = Number(pm.collectionVariables.get('crt_essais') || 0);",
+                  "if ((pm.response.code !== 200 || !Array.isArray(j)) && essais < 2) {",
+                  "  pm.collectionVariables.set('crt_essais', String(essais + 1));",
+                  "  console.log('[4.1] crt.sh a répondu HTTP ' + pm.response.code + ' : nouvel essai (' + (essais + 1) + ' sur 2) après le délai imposé');",
+                  "  postman.setNextRequest(pm.info.requestName);",
+                  "  return;",
+                  "}",
+                  "pm.collectionVariables.set('crt_ok', (pm.response.code === 200 && Array.isArray(j)) ? 'oui' : 'non');",
+                  "pm.test('HTTP 200 (502 ou 503 : crt.sh surchargé, rejouer plus tard)', function () { pm.response.to.have.status(200); });",
+                  "pm.test('réponse JSON de type tableau', function () { pm.expect(Array.isArray(j)).to.eql(true); });",
+                  "const entrees = Array.isArray(j) ? j : [];",
+                  "const maintenant = Date.now();",
+                  "const reHote = /^(\\*\\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$/;",
+                  "const noms = new Set();",
+                  "const jokers = new Set();",
+                  "let autres = 0;",
+                  "const certs = {};",
+                  "function emetteur(s) {",
+                  "  const m = String(s).match(/(?:^|, )O=([^,]+)/) || String(s).match(/(?:^|, )CN=([^,]+)/);",
+                  "  return m ? m[1] : 'inconnu';",
+                  "}",
+                  "entrees.forEach(function (e) {",
+                  "  String(e.name_value || '').split('\\n').forEach(function (n) {",
+                  "    n = n.trim().toLowerCase();",
+                  "    if (!reHote.test(n)) { return; }",
+                  "    const nu = n.replace(/^\\*\\./, '');",
+                  "    if (nu !== domaine && nu.slice(-(domaine.length + 1)) !== '.' + domaine) { autres += 1; return; }",
+                  "    if (n.indexOf('*.') === 0) { jokers.add(n); } else { noms.add(n); }",
+                  "  });",
+                  "  // Un même certificat apparaît deux fois (précertificat et certificat final) : on fusionne par numéro de série.",
+                  "  const cle = e.serial_number + '|' + e.issuer_ca_id;",
+                  "  certs[cle] = { debut: Date.parse(e.not_before + 'Z'), fin: Date.parse(e.not_after + 'Z'), emetteur: emetteur(e.issuer_name) };",
+                  "});",
+                  "const liste = Object.keys(certs).map(function (k) { return certs[k]; });",
+                  "const valides = liste.filter(function (c) { return c.debut <= maintenant && maintenant <= c.fin; });",
+                  "const bientot = valides.filter(function (c) { return c.fin - maintenant < 30 * 86400000; });",
+                  "const dernier = liste.length ? new Date(Math.max.apply(null, liste.map(function (c) { return c.debut; }))).toISOString().slice(0, 10) : 'aucun';",
+                  "const premier = liste.length ? new Date(Math.min.apply(null, liste.map(function (c) { return c.debut; }))).toISOString().slice(0, 10) : 'aucun';",
+                  "const parEmetteur = {};",
+                  "liste.forEach(function (c) { parEmetteur[c.emetteur] = (parEmetteur[c.emetteur] || 0) + 1; });",
+                  "const emetteurs = Object.keys(parEmetteur).sort(function (a, b) { return parEmetteur[b] - parEmetteur[a]; })",
+                  "  .map(function (k) { return k + ' : ' + parEmetteur[k]; }).join(' | ');",
+                  "const aleatoire = /^[0-9a-f]{20,}$/;",
+                  "const candidats = Array.from(noms).filter(function (n) { return n !== domaine && !aleatoire.test(n.split('.')[0]); }).sort();",
+                  "const file = candidats.slice(0, 20);",
+                  "pm.collectionVariables.set('sous_domaines', JSON.stringify(Array.from(noms).sort()));",
+                  "pm.collectionVariables.set('sd_file', JSON.stringify(file));",
+                  "pm.collectionVariables.set('sd_resultats', '[]');",
+                  "pm.collectionVariables.set('crt_entrees', String(entrees.length));",
+                  "pm.collectionVariables.set('crt_certificats', String(liste.length));",
+                  "pm.collectionVariables.set('crt_valides', String(valides.length));",
+                  "pm.collectionVariables.set('crt_emetteurs', emetteurs);",
+                  "const date = new Date().toISOString();",
+                  "console.log('[4.1] ' + entrees.length + ' entrées, ' + liste.length + ' certificats distincts, ' + valides.length + ' valides à ce jour (' + bientot.length + ' expirent dans moins de 30 jours) | premier émis : ' + premier + ' | dernier émis : ' + dernier);",
+                  "console.log('[4.1] noms de machines uniques : ' + noms.size + ' | jokers : ' + jokers.size + ' | noms d\\'autres domaines ignorés : ' + autres + ' | émetteurs : ' + (emetteurs || 'aucun'));",
+                  "console.log('[4.1] sous-domaines retenus pour la résolution (20 au plus, noms aléatoires écartés) : ' + file.length);",
+                  "Array.from(noms).sort().forEach(function (n) { console.log('[LIVRABLE-NOM] ' + n + ';' + date); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "https://crt.sh/?q=%25.{{domaine}}&output=json",
+              "protocol": "https",
+              "host": [
+                "crt",
+                "sh"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "%25.{{domaine}}"
+                },
+                {
+                  "key": "output",
+                  "value": "json"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : tous les certificats publics connus dont un nom se termine par le domaine étudié (`%.<domaine>`), et à travers eux les noms de machines, les autorités émettrices et les dates de validité.\n\n**Ce que fait le script** : fusionne les doublons (précertificat et certificat final portent le même numéro de série), garde uniquement les noms d'hôtes du domaine étudié, compte les certificats **valides à ce jour** et ceux qui expirent dans moins de 30 jours, résume les émetteurs, et prépare une file de 20 sous-domaines au plus (variable `sd_file`) pour la requête 4.2. Les noms qui sont de longues chaînes hexadécimales (jetons générés automatiquement) sont écartés de la file.\n\n**Ce qu'il faut lire**\n- Les **sous-domaines** révèlent des services : `vpn`, `mail`, `webmail`, `dev`, `test`, `preprod`, `admin`, `api`... Un nom de préproduction ou d'administration exposé est à noter, **sans jamais s'y connecter**.\n- Les **émetteurs** : un seul émetteur ou plusieurs (et lesquels) renseigne sur la gestion des certificats.\n- Les **dates** : aucun certificat valide à ce jour, ou des certificats arrivant à échéance, sont des constats de fiabilité.\n- Un **joker** (`*.exemple.fr`) cache des sous-domaines : il couvre des noms qu'on ne verra donc jamais dans la liste.\n\n**Cas à noter**\n- **Couverture** : crt.sh ne voit que ce qui a été journalisé. Peu de noms ne signifie pas peu de services : c'est la **limite de couverture** à indiquer dans la fiche.\n- Les certificats peuvent avoir été émis pour une **autre organisation** qui partage un nom (certificats multi-noms) : le script écarte les noms d'autres domaines et les compte.\n- Réponse lente ou erreur 5xx : voir le texte du dossier.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "4.2 – Résolution des sous-domaines (DNS par HTTPS)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Sort le prochain sous-domaine de la file (posée par 4.1) et le place dans la variable sous_domaine.",
+                  "let file = [];",
+                  "try { file = JSON.parse(pm.collectionVariables.get('sd_file') || '[]'); } catch (e) { file = []; }",
+                  "if (file.length) {",
+                  "  pm.collectionVariables.set('sous_domaine', file.shift());",
+                  "  pm.collectionVariables.set('sd_file', JSON.stringify(file));",
+                  "  pm.collectionVariables.set('sd_vide', '');",
+                  "} else {",
+                  "  pm.collectionVariables.set('sous_domaine', pm.variables.get('domaine'));",
+                  "  pm.collectionVariables.set('sd_vide', 'oui');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function lire() { try { return pm.response.json(); } catch (e) { return {}; } }",
+                  "function reponses(j, type) { return (j.Answer || []).filter(function (r) { return r.type === type; }); }",
+                  "function txt(r) { var m = String(r.data).match(/\"([^\"]*)\"/g); return m ? m.map(function (s) { return s.slice(1, -1); }).join('') : String(r.data); }",
+                  "",
+                  "const j = lire();",
+                  "const nom = pm.collectionVariables.get('sous_domaine');",
+                  "const vide = pm.collectionVariables.get('sd_vide') === 'oui';",
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status DNS 0 (NOERROR) ou 3 (NXDOMAIN : nom absent du DNS)', function () { pm.expect([0, 3]).to.include(j.Status); });",
+                  "const a = reponses(j, 1).map(function (r) { return r.data; });",
+                  "const c = reponses(j, 5).map(function (r) { return String(r.data).replace(/\\.$/, ''); });",
+                  "const statut = j.Status === 3 ? 'inexistant' : (a.length ? 'résolu' : 'sans A');",
+                  "const ip = pm.collectionVariables.get('ip') || '';",
+                  "const memeIp = a.indexOf(ip) >= 0 ? 'même IP que le domaine' : (a.length ? 'autre IP' : '-');",
+                  "let res = [];",
+                  "try { res = JSON.parse(pm.collectionVariables.get('sd_resultats') || '[]'); } catch (e) { res = []; }",
+                  "if (!vide) { res.push({ nom: nom, statut: statut, ips: a, cname: c[0] || '', meme_ip: memeIp, date: new Date().toISOString() }); }",
+                  "pm.collectionVariables.set('sd_resultats', JSON.stringify(res));",
+                  "console.log('[4.2] ' + nom + ' : ' + statut + (a.length ? ' -> ' + a.join(', ') : '') + (c.length ? ' | CNAME ' + c[0] : '') + ' | ' + memeIp + (vide ? ' | (file vide : domaine seul, non compté)' : ''));",
+                  "if (!vide) { console.log('[LIVRABLE-SD] ' + nom + ';' + statut + ';' + a.join('/') + ';' + (c[0] || '') + ';' + new Date().toISOString()); }",
+                  "let reste = [];",
+                  "try { reste = JSON.parse(pm.collectionVariables.get('sd_file') || '[]'); } catch (e) { reste = []; }",
+                  "const deja = res.filter(function (r) { return r.statut === 'résolu'; }).length;",
+                  "if (deja >= 8) { reste = []; pm.collectionVariables.set('sd_file', '[]'); }",
+                  "if (reste.length) {",
+                  "  postman.setNextRequest(pm.info.requestName);",
+                  "} else {",
+                  "  const ok = res.filter(function (r) { return r.statut === 'résolu'; }).length;",
+                  "  const crtOk = pm.collectionVariables.get('crt_ok') === 'oui';",
+                  "  console.log('[4.2] BILAN : ' + ok + ' sous-domaine(s) résolu(s) sur ' + res.length + ' testé(s)' + (!crtOk ? ' | ATTENTION : crt.sh n\\'a pas répondu correctement (4.1) : aucun résultat exploitable, rejouer plus tard' : (ok < 5 ? ' | CONSTAT : moins de 5 résolus (le sujet en demande 5 au moins) : limite de couverture de crt.sh à signaler' : '')));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "accept",
+                "value": "application/dns-json"
+              }
+            ],
+            "url": {
+              "raw": "https://cloudflare-dns.com/dns-query?name={{sous_domaine}}&type=A",
+              "protocol": "https",
+              "host": [
+                "cloudflare-dns",
+                "com"
+              ],
+              "path": [
+                "dns-query"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "{{sous_domaine}}"
+                },
+                {
+                  "key": "type",
+                  "value": "A"
+                }
+              ]
+            },
+            "description": {
+              "content": "**Ce que cherche la requête** : savoir si chaque sous-domaine trouvé en 4.1 existe encore dans le DNS, vers quelles adresses il pointe, et s'il passe par un alias (CNAME, souvent un hébergeur ou un CDN). C'est une simple résolution DNS auprès de Cloudflare : aucun paquet n'est envoyé aux machines de l'organisation.\n\n**Comment ça boucle** : la requête se rejoue **une fois par sous-domaine** de la file (20 au plus, et elle s'arrête dès que 8 sont résolus : le sujet en demande 5 au moins, la marge évite de passer sous le seuil quand certains noms n'existent plus). À chaque tour, le script de pré-requête prend le premier nom de la file et le place dans `sous_domaine` ; en fin de requête, s'il reste des noms, il demande à Postman de rejouer cette même requête (`setNextRequest`). Quand la file est vide, on passe à la suite.\n\n**Ce qu'il faut lire** (console, ligne `[4.2]`)\n- `résolu` : le nom a au moins une adresse A. Comparer à l'IP principale : **même IP** que le domaine = même hébergement ; **autre IP** = autre hébergeur ou autre service, à rapprocher du dossier 3.\n- `sans A` : le nom existe mais n'a pas d'adresse IPv4 (par exemple seulement un CNAME mort).\n- `inexistant` : NXDOMAIN, le nom était dans un certificat mais n'existe plus dans le DNS (service retiré).\n\n**Constat de couverture** : le sujet demande au moins 5 sous-domaines résolus. Si le domaine en compte moins dans crt.sh, la requête résout tous ceux qui existent et l'écrit : c'est une **limite à signaler** (et à signaler à l'enseignant), pas un échec du script.\n\n**Si la file est vide** : le script résout le domaine lui-même (`sd_vide` = oui) pour que la requête ne soit pas vide ; ce résultat ne compte pas comme sous-domaine.",
+              "type": "text/markdown"
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : User-Agent du groupe et respect des delais, source par source.",
+          "const hote = pm.request.url.getHost();",
+          "const ua = pm.variables.get('user_agent');",
+          "if (ua) { pm.request.headers.upsert({ key: 'User-Agent', value: ua }); }",
+          "let delais = {};",
+          "try { delais = JSON.parse(pm.variables.get('delais_ms') || '{}'); } catch (e) { delais = {}; }",
+          "const delai = Number(delais[hote] !== undefined ? delais[hote] : (delais['defaut'] || 0));",
+          "const cle = '_dernier_appel_' + hote;",
+          "const dernier = Number(pm.collectionVariables.get(cle) || 0);",
+          "const attente = Math.max(0, dernier + delai - Date.now());",
+          "if (attente > 0) {",
+          "  console.log('[délai] ' + hote + ' : attente de ' + attente + ' ms (minimum ' + delai + ' ms entre deux appels)');",
+          "  setTimeout(function () {}, attente);",
+          "}",
+          "pm.collectionVariables.set(cle, String(Date.now() + attente));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Radar - script commun : journal de collecte (requete, source, code HTTP, date) pour chaque appel.",
+          "const hote = pm.request.url.getHost();",
+          "pm.collectionVariables.set('_dernier_appel_' + hote, String(Date.now()));",
+          "const entree = { requete: pm.info.requestName, source: hote, http: pm.response.code, date: new Date().toISOString() };",
+          "let journal = [];",
+          "try { journal = JSON.parse(pm.collectionVariables.get('journal') || '[]'); } catch (e) { journal = []; }",
+          "journal.push(entree);",
+          "pm.collectionVariables.set('journal', JSON.stringify(journal));",
+          "console.log('[collecte] ' + entree.requete + ' | ' + entree.source + ' | HTTP ' + entree.http + ' | ' + entree.date);"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "domaine",
+      "value": "",
+      "description": "Domaine étudié. Fourni par l'environnement (un environnement par domaine). Seule valeur à changer pour un autre domaine."
+    },
+    {
+      "key": "sourceapp",
+      "value": "radar-groupe-anssi",
+      "description": "Identifiant de l'application, exigé par RIPEstat (paramètre sourceapp)."
+    },
+    {
+      "key": "user_agent",
+      "value": "radar-groupe-anssi/1.0",
+      "description": "User-Agent explicite du groupe, ajouté à chaque requête."
+    },
+    {
+      "key": "delais_ms",
+      "value": "{\"defaut\": 500, \"crt.sh\": 5500, \"services.nvd.nist.gov\": 6500}",
+      "description": "Délai minimum entre deux appels à une même source, en ms (JSON). NVD >= 6 s et crt.sh >= 5 s sont imposés par le sujet : on garde une marge."
+    },
+    {
+      "key": "ip",
+      "value": "",
+      "description": "IP principale du domaine. Renseignée par la requête 1.1 (Set as variable via script)."
+    },
+    {
+      "key": "sous_domaine",
+      "value": "",
+      "description": "Sous-domaine en cours de résolution (dossier 4)."
+    }
+  ]
+}
